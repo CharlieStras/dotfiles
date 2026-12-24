@@ -139,28 +139,8 @@ else
   echo "⚠ rustup not found; blink.cmp falls back to its Lua fuzzy matcher."
 fi
 
-# ── 5. Build NeoVim ──────────────────────────────────────────────────────────
-# Installs into ~/.local (on PATH via .zshrc), so no sudo is needed.
-# Skipped once installed; run with NVIM_UPDATE=1 to rebuild from NVIM_REF.
-NVIM_REF="nightly" # or a release tag like "v0.12.6"
-NVIM_SRC="$HOME/Projects/neovim"
-NVIM_PREFIX="$HOME/.local"
-
-if [[ ! -x "$NVIM_PREFIX/bin/nvim" || "${NVIM_UPDATE:-}" == 1 ]]; then
-  echo "→ Building NeoVim (${NVIM_REF})..."
-  if [[ ! -d "$NVIM_SRC/.git" ]]; then
-    mkdir -p "$(dirname "$NVIM_SRC")"
-    git clone https://github.com/neovim/neovim "$NVIM_SRC"
-  fi
-  # nightly/stable are moving tags, so force-update them
-  git -C "$NVIM_SRC" fetch --tags --force
-  git -C "$NVIM_SRC" checkout --detach "$NVIM_REF"
-  make -C "$NVIM_SRC" distclean
-  make -C "$NVIM_SRC" CMAKE_BUILD_TYPE=RelWithDebInfo CMAKE_INSTALL_PREFIX="$NVIM_PREFIX"
-  make -C "$NVIM_SRC" install
-else
-  echo "→ NeoVim already installed in $NVIM_PREFIX (set NVIM_UPDATE=1 to rebuild)."
-fi
+# ── 5. Install the official Neovim nightly and maintenance commands ──────────
+"$DOTFILES_DIR/scripts/neovim.py" install
 
 # ── 6. Sync config files ─────────────────────────────────────────────────────
 # Before Oh My Zsh, so --keep-zshrc keeps this ~/.zshrc instead of writing its

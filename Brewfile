@@ -13,11 +13,6 @@ brew "ripgrep"
 brew "stylua"
 brew "rustup" # cargo for blink.cmp's fuzzy matcher
 
-# Build neovim prerequistes
-brew "ninja"
-brew "cmake"
-brew "gettext"
-
 # Cask apps
 cask "google-chrome"
 cask "raycast"

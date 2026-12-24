@@ -7,9 +7,20 @@ return {
       "rafamadriz/friendly-snippets",
     },
     build = function()
-      -- build the fuzzy matcher, optionally add a timeout to `pwait(timeout_ms)`
-      -- you can use `gb` in `:Lazy` to rebuild the plugin as needed
-      require("blink.cmp").build():pwait(60000)
+      -- On macOS 27, dyld can reject blink's dylib linked with SDK 27.
+      -- Use the compatible CLT SDK for this build only, respecting explicit overrides.
+      local sdk = "/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk"
+      local original = vim.env.SDKROOT
+      if not original and vim.uv.os_uname().release:match("^27%.") and vim.fn.isdirectory(sdk) == 1 then
+        vim.env.SDKROOT = sdk
+      end
+      local ok, err = pcall(function()
+        require("blink.cmp").build():wait(300000)
+      end)
+      vim.env.SDKROOT = original
+      if not ok then
+        vim.notify(tostring(err), vim.log.levels.WARN)
+      end
     end,
 
     enabled = function()

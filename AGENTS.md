@@ -3,7 +3,7 @@
 ## Project Overview
 Personal macOS dotfiles repository. A single `bootstrap.sh` installs Xcode
 Command Line Tools, Homebrew, runs `brew bundle` against the `Brewfile`, sets
-up the stable Rust toolchain via `rustup`, builds NeoVim from source, links
+up the stable Rust toolchain via `rustup`, installs the official Neovim nightly, links
 files in `config/` into `$HOME` via `scripts/symlink.sh`, installs Oh My Zsh,
 installs NVM with LTS Node.js and SDKMAN with
 Tencent Kona JDK 8, Maven, and sbt, and optionally applies macOS defaults via
@@ -24,11 +24,13 @@ its template `~/.zshrc` and the NVM/SDKMAN loaders land in a file that
 ```
 dotfiles/
 ├── bootstrap.sh            # Entry point
-├── Brewfile                # Declarative brew/cask/tap list
+├── Brewfile                # Homebrew and Mac App Store packages
 ├── config/                 # Files linked into $HOME (incl. .config/git/ignore)
 ├── scripts/
 │   ├── symlink.sh          # Links config/ into $HOME, *.bak on conflict;
 │   │                       #   writes ~/.zshrc, ~/.gitconfig that load the repo
+│   ├── neovim.py           # Install, check, update and roll back Neovim
+│   ├── neovim-plugins.lua  # Headless lazy.nvim operations
 │   └── macos-defaults.sh   # macOS `defaults write` tweaks
 ├── .githooks/
 │   └── commit-msg          # Conventional Commits validator (enable per clone)

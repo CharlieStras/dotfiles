@@ -2,12 +2,13 @@ return {
   {
     "nvim-treesitter/nvim-treesitter",
     lazy = false,
-    build = ":TSUpdate",
+    -- The updater waits for parsers in the new Neovim process before switching.
+    build = not vim.env.NVIM_MAINTENANCE and ":TSUpdate" or nil,
     config = function()
       require("nvim-treesitter").setup({
         install_dir = vim.fn.stdpath("data") .. "/site",
       })
-      require("nvim-treesitter").install({
+      local languages = {
         "lua",
         "java",
         "scala",
@@ -16,7 +17,12 @@ return {
         "tsx",
         "markdown",
         "markdown_inline",
-      })
+      }
+      if not vim.env.NVIM_MAINTENANCE then
+        require("nvim-treesitter").install(languages)
+      elseif vim.env.NVIM_MAINTENANCE == "verify" then
+        assert(require("nvim-treesitter").install(languages):wait(180000), "Parser installation failed")
+      end
       vim.diagnostic.config({
         virtual_text = true,
         signs = true,

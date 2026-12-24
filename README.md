@@ -6,6 +6,7 @@ Personal macOS setup — bootstraps a fresh machine with Homebrew packages, shel
 
 - **One-command bootstrap** installs Xcode CLT, Homebrew, Oh My Zsh, and packages from the `Brewfile`.
 - **Declarative package management** via `Brewfile` (`brew bundle`).
+- **Neovim nightly** with daily update checks, locked plugins and local rollback.
 - **Node.js via NVM**: installs a pinned NVM release and selects the latest LTS Node.js by default.
 - **Safe linking** of config files into `$HOME` — existing regular files are backed up as `*.bak` before being replaced.
 - **Machine-local settings stay local**: `~/.zshrc` and `~/.gitconfig` are local files that load the repo copies instead of symlinks, so installers and `git config --global` never write into the repo.
@@ -78,7 +79,7 @@ directly bypasses the menu and requires you to sign in first for store apps.
 2. **Clones** this repo into `~/dotfiles` when executed via `curl` (skipped if it is already there).
 3. Installs **Homebrew**, offers [App Store sign-in](#mac-app-store-sign-in) when needed, and runs `brew bundle`. On Apple Silicon this includes the Herdr desktop app (`herdr-app`).
 4. Sets up **Rust** with the stable toolchain via Homebrew's `rustup`, so blink.cmp can build its native fuzzy matcher (without it, blink.cmp warns and falls back to Lua).
-5. Builds **NeoVim** (`nightly` by default, see `NVIM_REF`) from source in `~/Projects/neovim` and installs it into `~/.local` — no `sudo` needed.
+5. Installs the [official Neovim nightly](https://github.com/neovim/neovim/releases/tag/nightly) for Apple Silicon or Intel under `~/.local`. The installer uses the Command Line Tools' Python 3 and verifies the archive against GitHub's SHA-256 before extracting it.
 6. Symlinks the files in `config/` into `$HOME` and writes local `~/.zshrc` / `~/.gitconfig` files that load `config/.zshrc` / `config/.gitconfig`, via `scripts/symlink.sh`.
 7. Installs **Oh My Zsh** (unattended mode, keeping the `~/.zshrc` written in the previous step, so its template never replaces it).
 8. Installs **NVM**, then installs the latest LTS **Node.js**, sets it as the default, and installs global Node.js editor tools.
@@ -89,6 +90,51 @@ directly bypasses the menu and requires you to sign in first for store apps.
    loader is missing afterwards.
 10. Prompts before applying **macOS system preferences** via `scripts/macos-defaults.sh`.
 
+## Neovim updates and rollback
+
+For an existing checkout, close Neovim and run `./scripts/neovim.py install`
+from the repo to migrate without rerunning the rest of the bootstrap.
+Keep `~/.local/bin` first on your PATH. The installer saves the previous
+source build under `~/.local/opt/neovim/legacy` and leaves `~/Projects/neovim`
+intact. Open Neovim once on a new Mac to install plugins from the tracked
+`config/.config/nvim/lazy-lock.json`.
+
+Interactive Neovim checks for a newer nightly in the background on startup
+at most once a day. lazy.nvim checks for plugin updates daily. Both checks
+only notify you. Close Neovim before updating or rolling back.
+
+| Command | What it does |
+| --- | --- |
+| `nvim-check` | Check the official nightly and list available plugin updates now. |
+| `nvim-update` | Stage the latest nightly and plugin updates, test startup, then switch versions. |
+| `nvim-rollback` | Swap the active and previous installations, including plugins, parsers and lockfile, without a download. Run again to switch back. |
+
+The manager links `~/.local/bin/nvim` and the `lazy` and `site` directories
+in Neovim's data directory to the current snapshot. A failed download,
+checksum mismatch or failed plugin check leaves the active version in place.
+An update with no changes keeps the rollback point. After an upgrade,
+test your normal workflow and commit the lockfile if it changed.
+
+```bash
+git diff -- config/.config/nvim/lazy-lock.json
+git add config/.config/nvim/lazy-lock.json
+git commit -m "chore(config/nvim): update plugin revisions"
+```
+
+On another Mac, pull the changes and run `:Lazy restore` to match the
+committed plugin versions. The lockfile covers plugins only. Direct
+`:Lazy update` changes the current snapshot in place, so use `nvim-update`
+when you want a rollback point. Rollback leaves your Lua configuration intact.
+
+On macOS 27, the loader can reject the native `blink.cmp` library with a
+`mis-aligned LINKEDIT string pool` error. The build hook uses the macOS 26
+Command Line Tools SDK when available on that OS and restores the environment
+after the build. An explicit `SDKROOT` takes precedence. If the native matcher
+worked before an upgrade, the candidate must load it before activation.
+
+Run the offline snapshot tests on macOS with
+`/usr/bin/python3 -B tests/test_neovim.py`.
+
 ## Repository Layout
 
 ```
@@ -97,6 +143,8 @@ dotfiles/
 ├── Brewfile                # Homebrew packages, casks, and Mac App Store apps
 ├── config/                 # Files linked into $HOME (.zshrc, .gitconfig, .config/nvim, .config/tmux, .config/git/ignore)
 └── scripts/
+    ├── neovim.py           # Nightly install, checks, upgrade and rollback
+    ├── neovim-plugins.lua  # Headless lazy.nvim operations and startup checks
     ├── install-node-tools.sh # Installs global TypeScript/Neovim tooling via npm
     ├── symlink.sh          # Links files from config/ into $HOME, backing up existing ones
     └── macos-defaults.sh   # macOS `defaults write` tweaks (Dock, etc.)
@@ -184,7 +232,7 @@ The bootstrap script is safe to re-run — it will:
 
 - Skip Xcode CLT / Homebrew / Oh My Zsh if already installed, and skip `rustup default stable` once a Rust toolchain is active.
 - Let `brew bundle` reconcile any new entries in the `Brewfile`. If some entries fail (e.g. a cask download), the remaining steps still run and the script reminds you at the end to check with `brew bundle check --verbose`.
-- Skip the NeoVim build if `~/.local/bin/nvim` exists; run `NVIM_UPDATE=1 bash bootstrap.sh` to rebuild from `NVIM_REF`.
+- Keep the managed Neovim version on re-runs. Use `nvim-update` to upgrade.
 - Keep NVM at the pinned version, update the `default` alias to the latest LTS Node.js, and update global Node.js editor tools.
 - Skip SDKMAN installation if it is already installed; skip Java/Maven/sbt if already installed via `sdk`. `sdk install` runs without prompts, so a newly installed version becomes the default.
 - Skip symlinks that already point to the correct target, and leave `~/.zshrc` / `~/.gitconfig` alone if they already load the repo copies.
