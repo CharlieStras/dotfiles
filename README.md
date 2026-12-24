@@ -4,7 +4,7 @@ Personal macOS setup — bootstraps a fresh machine with Homebrew packages, shel
 
 ## Features
 
-- **One-command bootstrap**: installs Xcode CLT, Homebrew, Oh My Zsh, and everything in the `Brewfile`.
+- **One-command bootstrap** installs Xcode CLT, Homebrew, Oh My Zsh, and packages from the `Brewfile`.
 - **Declarative package management** via `Brewfile` (`brew bundle`).
 - **Node.js via NVM**: installs a pinned NVM release and selects the latest LTS Node.js by default.
 - **Safe linking** of config files into `$HOME` — existing regular files are backed up as `*.bak` before being replaced.
@@ -17,6 +17,7 @@ Personal macOS setup — bootstraps a fresh machine with Homebrew packages, shel
 - macOS (Apple Silicon supported — Homebrew is sourced from `/opt/homebrew`)
 - Internet access
 - Admin password (for Xcode CLT / Homebrew)
+- An Apple Account if you want to install Mac App Store apps during setup
 
 ## Quick Start
 
@@ -46,11 +47,36 @@ your key is added to GitHub, switch the remote so you can push:
 git -C ~/dotfiles remote set-url origin git@github.com:CharlieStras/dotfiles.git
 ```
 
+## Mac App Store sign-in
+
+The full Xcode app is optional. The bootstrap installs the required Xcode
+Command Line Tools separately, even if you skip App Store apps.
+
+Before running `brew bundle`, the script lists missing App Store apps and
+offers three choices:
+
+1. **Already signed in** proceeds with installation.
+2. **Open the App Store** opens the macOS app. Sign in there, complete any
+   verification, then return to Terminal and press Enter. Type `s` and press
+   Enter to skip if you cannot sign in. Enter credentials only in macOS.
+3. **Skip** installs the other packages. This is the default if you press
+   Enter at the menu, run without a terminal, or the App Store cannot open.
+
+`brew bundle` installs `mas` when needed. macOS may ask you to approve a
+download. If an App Store download fails, the remaining setup continues.
+Run `bash bootstrap.sh` again from the repo to retry skipped or failed apps.
+
+The script checks installed IDs with `mas list` when available and also
+looks for matching app bundles in `/Applications` and `~/Applications`.
+Installed apps are skipped for this run, so there is no sign-in menu when
+all are present. Use the App Store to update them. Running `brew bundle`
+directly bypasses the menu and requires you to sign in first for store apps.
+
 ## What `bootstrap.sh` Does
 
 1. Installs **Xcode Command Line Tools** (if missing) — on first run the script exits after the GUI installer launches; re-run it once that finishes.
 2. **Clones** this repo into `~/dotfiles` when executed via `curl` (skipped if it is already there).
-3. Installs **Homebrew** and runs `brew bundle` against the `Brewfile`.
+3. Installs **Homebrew**, offers [App Store sign-in](#mac-app-store-sign-in) when needed, and runs `brew bundle`. On Apple Silicon this includes the Herdr desktop app (`herdr-app`).
 4. Sets up **Rust** with the stable toolchain via Homebrew's `rustup`, so blink.cmp can build its native fuzzy matcher (without it, blink.cmp warns and falls back to Lua).
 5. Builds **NeoVim** (`nightly` by default, see `NVIM_REF`) from source in `~/Projects/neovim` and installs it into `~/.local` — no `sudo` needed.
 6. Symlinks the files in `config/` into `$HOME` and writes local `~/.zshrc` / `~/.gitconfig` files that load `config/.zshrc` / `config/.gitconfig`, via `scripts/symlink.sh`.
@@ -68,7 +94,7 @@ git -C ~/dotfiles remote set-url origin git@github.com:CharlieStras/dotfiles.git
 ```
 dotfiles/
 ├── bootstrap.sh            # Entry point — run this first
-├── Brewfile                # Declarative list of brews/casks/taps
+├── Brewfile                # Homebrew packages, casks, and Mac App Store apps
 ├── config/                 # Files linked into $HOME (.zshrc, .gitconfig, .config/nvim, .config/tmux, .config/git/ignore)
 └── scripts/
     ├── install-node-tools.sh # Installs global TypeScript/Neovim tooling via npm
@@ -86,6 +112,10 @@ Edit `Brewfile` and re-run `brew bundle` (or `bash bootstrap.sh`):
 brew "ripgrep"
 cask "visual-studio-code"
 ```
+
+For Mac App Store apps, keep each entry on one line in the format
+`mas "Xcode", id: 497799835`. The bootstrap reads these entries automatically
+and uses their numeric IDs in `HOMEBREW_BUNDLE_MAS_SKIP` for the current run.
 
 Node.js and NVM are intentionally not listed in the `Brewfile`. NVM is pinned
 in `bootstrap.sh`, while `nvm install --lts` installs the latest LTS Node.js

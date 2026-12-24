@@ -29,3 +29,6 @@ cask "herdr-app" if Hardware::CPU.arm?
 
 # Fonts (icons in mini.icons / mini.statusline)
 cask "font-jetbrains-mono-nerd-font"
+
+# Mac App Store (keep one app per line for bootstrap.sh)
+mas "Xcode", id: 497799835

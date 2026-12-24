@@ -54,11 +54,73 @@ if ! load_brew; then
   load_brew || { echo "✗ Homebrew installed but brew was not found."; exit 1; }
 fi
 
+# Only macOS handles Apple Account credentials. Never ask for them here.
+confirm_app_store_install() {
+  local choice
+  [[ -t 0 ]] || return 1
+  echo "  1) Already signed in, continue"
+  echo "  2) Open the App Store to sign in"
+  echo "  3) Skip App Store apps for this run"
+  while read -r -p "Select an option [1/2/3, default 3]: " choice; do
+    case "$choice" in
+      1) return 0 ;;
+      2)
+        if ! open -a "App Store"; then
+          echo "⚠ Could not open the App Store."
+          return 1
+        fi
+        read -r -p "Sign in to the App Store, then press Enter here (s to skip): " choice || return 1
+        [[ -z "$choice" ]] && return 0
+        return 1
+        ;;
+      3|"") return 1 ;;
+      *) echo "Please enter 1, 2 or 3." ;;
+    esac
+  done
+  return 1
+}
+
+prepare_app_store() {
+  local line name id installed_ids="" pending_ids=""
+  local pending_names=()
+  # Match the single-line mas "App Name", id: 123 syntax used by brew bundle dump.
+  local pattern="^[[:space:]]*mas[[:space:]]+[\"'](.+)[\"'][[:space:]]*,[[:space:]]*id:[[:space:]]*([0-9]+)"
+
+  if command -v mas &>/dev/null; then
+    installed_ids="$(mas list | awk '{print $1}')" || installed_ids=""
+  fi
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" =~ $pattern ]] || continue
+    name="${BASH_REMATCH[1]}"
+    id="${BASH_REMATCH[2]}"
+    [[ " $MAS_SKIP " == *" $id "* || " $MAS_SKIP " == *" $name "* ]] && continue
+
+    # mas may not be installed yet. Check standard app locations as well.
+    if grep -Fxq "$id" <<< "$installed_ids" ||
+       [[ -d "/Applications/$name.app" || -d "$HOME/Applications/$name.app" ]]; then
+      MAS_SKIP="${MAS_SKIP:+$MAS_SKIP }$id"
+    else
+      pending_ids="${pending_ids:+$pending_ids }$id"
+      pending_names+=("$name")
+    fi
+  done < "$DOTFILES_DIR/Brewfile"
+
+  [[ -n "$pending_ids" ]] || return 0
+  echo "→ These apps require Mac App Store sign-in:"
+  printf '  • %s\n' "${pending_names[@]}"
+  if ! confirm_app_store_install; then
+    MAS_SKIP="${MAS_SKIP:+$MAS_SKIP }$pending_ids"
+    echo "→ Skipping App Store apps. Run bash bootstrap.sh again to install them later."
+  fi
+}
+
+MAS_SKIP="${HOMEBREW_BUNDLE_MAS_SKIP:-}"
+prepare_app_store
 echo "→ Installing packages from Brewfile..."
 # brew bundle tries every entry and only then exits non-zero; most later steps
 # don't depend on every package, so report failures at the end instead of aborting
 BREW_BUNDLE_FAILED=0
-if ! brew bundle --file="$DOTFILES_DIR/Brewfile"; then
+if ! HOMEBREW_BUNDLE_MAS_SKIP="$MAS_SKIP" brew bundle --file="$DOTFILES_DIR/Brewfile"; then
   BREW_BUNDLE_FAILED=1
   echo "⚠ Some Brewfile entries failed; continuing. Re-run \`brew bundle\` later."
 fi
@@ -191,7 +253,7 @@ for loader in "/nvm.sh:NVM" "sdkman-init.sh:SDKMAN"; do
 done
 
 # ── 10. macOS system preferences ─────────────────────────────────────────────
-read -p "Apply macOS system preferences? (y/N) " -n 1 -r
+read -p "Apply macOS system preferences? (y/N) " -n 1 -r || REPLY=n
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
   bash "$DOTFILES_DIR/scripts/macos-defaults.sh"
