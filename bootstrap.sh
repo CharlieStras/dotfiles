@@ -184,46 +184,9 @@ echo "→ Installing Node.js tools..."
 bash "$DOTFILES_DIR/scripts/install-node-tools.sh"
 
 # ── 9. SDKMAN + Java + Maven + Sbt ───────────────────────────────────────────
-export SDKMAN_DIR="$HOME/.sdkman"
-
-# On first install, the installer appends its loader to ~/.zshrc and ~/.bash_profile
-if [[ ! -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]]; then
-  echo "→ Installing SDKMAN..."
-  curl -fsSL "https://get.sdkman.io" | bash
-fi
-
-# Source SDKMAN so sdk command is available in this session
-source "$SDKMAN_DIR/bin/sdkman-init.sh"
-# Set after sourcing init, which loads etc/config (sdkman_auto_answer=false)
-sdkman_auto_answer=true
-
-# Return 0 if any installed version of candidate $1 matches glob $2 (default: any)
-sdk_has() {
-  local matches=("$SDKMAN_DIR/candidates/$1/"${2:-*})
-  [[ -d "${matches[0]}" ]]
-}
-
-if sdk_has java "8.*-kona"; then
-  echo "→ Tencent Kona JDK 8 already installed."
-else
-  KONA_JAVA_VERSION="$(sdk list java | awk -F'|' '$NF ~ /^ *8\..*-kona *$/ { gsub(/ /, "", $NF); print $NF; exit }')"
-  if [[ -z "$KONA_JAVA_VERSION" ]]; then
-    echo "✗ Could not resolve Tencent Kona JDK 8 version from SDKMAN. Skipping Java install."
-  else
-    echo "→ Installing Tencent Kona JDK 8 (${KONA_JAVA_VERSION})..."
-    sdk install java "${KONA_JAVA_VERSION}"
-  fi
-fi
-
-if ! sdk_has maven; then
-  echo "→ Installing Maven..."
-  sdk install maven
-fi
-
-if ! sdk_has sbt; then
-  echo "→ Installing Sbt..."
-  sdk install sbt
-fi
+# A bootstrap started by /bin/bash still runs under Bash 3.2. Start a fresh
+# Bash from PATH for both the installer and SDKMAN's shell functions.
+bash "$DOTFILES_DIR/scripts/install-sdkman.sh"
 
 # Loaders live in the local ~/.zshrc, not in config/.zshrc; warn if one is missing
 for loader in "/nvm.sh:NVM" "sdkman-init.sh:SDKMAN"; do

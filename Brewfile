@@ -2,6 +2,7 @@
 # Usage: brew bundle
 
 # CLI tools
+brew "bash" # SDKMAN's installer requires Bash 4+
 brew "git"
 brew "gh"
 brew "tmux"

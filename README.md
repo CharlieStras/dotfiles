@@ -83,7 +83,13 @@ directly bypasses the menu and requires you to sign in first for store apps.
 6. Symlinks the files in `config/` into `$HOME` and writes local `~/.zshrc` / `~/.gitconfig` files that load `config/.zshrc` / `config/.gitconfig`, via `scripts/symlink.sh`.
 7. Installs **Oh My Zsh** (unattended mode, keeping the `~/.zshrc` written in the previous step, so its template never replaces it).
 8. Installs **NVM**, then installs the latest LTS **Node.js**, sets it as the default, and installs global Node.js editor tools.
-9. Installs **SDKMAN**, then installs **Tencent Kona JDK 8**, **Maven**, and **sbt** via `sdk`.
+9. Installs **SDKMAN** using Bash 4 or newer from the Brewfile, then installs **Java**, **Maven**, and **sbt**.
+
+   On a fresh Mac, `sdk install java` selects SDKMAN's recommended JDK for
+   your platform. SDKMAN manages a single JDK on a fresh install, with no
+   vendor or version pinned. Homebrew may install its own OpenJDK as a
+   dependency of `jdtls`. Check the active JDK in a new terminal with
+   `sdk current java` and `java -version`.
 
    The NVM and SDKMAN installers append their loaders to the local `~/.zshrc`,
    which is why config sync runs before them. The script warns if either
@@ -146,6 +152,7 @@ dotfiles/
     ├── neovim.py           # Nightly install, checks, upgrade and rollback
     ├── neovim-plugins.lua  # Headless lazy.nvim operations and startup checks
     ├── install-node-tools.sh # Installs global TypeScript/Neovim tooling via npm
+    ├── install-sdkman.sh   # Sets up SDKMAN, Java, Maven and sbt with Bash 4+
     ├── symlink.sh          # Links files from config/ into $HOME, backing up existing ones
     └── macos-defaults.sh   # macOS `defaults write` tweaks (Dock, etc.)
 ```
@@ -234,7 +241,7 @@ The bootstrap script is safe to re-run — it will:
 - Let `brew bundle` reconcile any new entries in the `Brewfile`. If some entries fail (e.g. a cask download), the remaining steps still run and the script reminds you at the end to check with `brew bundle check --verbose`.
 - Keep the managed Neovim version on re-runs. Use `nvim-update` to upgrade.
 - Keep NVM at the pinned version, update the `default` alias to the latest LTS Node.js, and update global Node.js editor tools.
-- Skip SDKMAN installation if it is already installed; skip Java/Maven/sbt if already installed via `sdk`. `sdk install` runs without prompts, so a newly installed version becomes the default.
+- Keep existing SDKMAN defaults for Java, Maven, and sbt. Install only missing defaults and leave other installed versions in place. If an older JDK prevents sbt from starting, use `sdk list java` to find the recommended identifier, then run `sdk install java` and `sdk default java <identifier>`.
 - Skip symlinks that already point to the correct target, and leave `~/.zshrc` / `~/.gitconfig` alone if they already load the repo copies.
 
 ## License
