@@ -2,14 +2,14 @@
 # Usage: brew bundle
 
 # CLI tools
-brew "bash"
 brew "git"
 brew "gh"
 brew "tmux"
 brew "tree-sitter-cli"
 brew "lua-language-server"
+brew "jdtls"
+brew "jq"
 brew "ripgrep"
-brew "fd"
 brew "stylua"
 brew "rustup" # cargo for blink.cmp's fuzzy matcher
 
@@ -17,16 +17,15 @@ brew "rustup" # cargo for blink.cmp's fuzzy matcher
 brew "ninja"
 brew "cmake"
 brew "gettext"
-brew "curl"
 
 # Cask apps
 cask "google-chrome"
-cask "ghostty"
 cask "raycast"
 cask "contexts"
-cask "wechat"
-cask "wechatwork"
-cask "tencent-meeting"
+cask "chatgpt"
+cask "1password"
+cask "clash-verge-rev"
+cask "herdr-app" if Hardware::CPU.arm?
 
 # Fonts (icons in mini.icons / mini.statusline)
 cask "font-jetbrains-mono-nerd-font"
