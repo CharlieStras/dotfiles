@@ -47,25 +47,55 @@ run_installer() {
   return "$rc"
 }
 
-# Print the given commands that a new interactive login Zsh cannot find. Start
-# from a clean environment so PATH and NVM_DIR from this process don't leak in.
-# /usr/bin/java is only Apple's stub, so /usr/bin does not count.
-missing_in_new_zsh() {
-  local found cmd
-  # shellcheck disable=SC2016
-  found="$(/usr/bin/env -i HOME="$HOME" USER="${USER:-$(id -un)}" \
+# Run a new interactive login Zsh from a clean environment, so PATH and NVM_DIR
+# from this process don't leak in. A background job in ~/.zshrc can keep the
+# output open for as long as it runs, so callers must stop reading at a marker
+# instead of waiting for the end of the output.
+new_zsh() (
+  cd "$HOME" || exit 1
+  exec /usr/bin/env -i HOME="$HOME" USER="${USER:-$(id -un)}" \
     TERM="${TERM:-dumb}" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-    DISABLE_AUTO_UPDATE=true /bin/zsh +m -lic '
+    DISABLE_AUTO_UPDATE=true /bin/zsh +m "$@" </dev/null
+)
+
+# Print the given commands that a new Zsh cannot find. /usr/bin/java is only
+# Apple's stub, so /usr/bin does not count.
+missing_in_new_zsh() {
+  local found=$'\n' line cmd
+  # No here-string: Bash needs a temporary file for it, and a false "missing"
+  # would change ~/.zshrc
+  # shellcheck disable=SC2016
+  while IFS= read -r line && [[ "$line" != "@done" ]]; do
+    found+="$line"$'\n'
+  done < <(new_zsh -lic '
       for cmd in "$@"; do
         if (( $+functions[$cmd] )) ||
            [[ -n "${commands[$cmd]}" && "${commands[$cmd]}" != /usr/bin/* ]]; then
           print -r -- "@found $cmd"
         fi
       done
-    ' zsh "$@" </dev/null 2>/dev/null)" || true
+      print "\n@done"
+    ' zsh "$@" 2>/dev/null)
   for cmd in "$@"; do
-    grep -Fxq "@found $cmd" <<< "$found" || echo "$cmd"
+    [[ "$found" == *$'\n'"@found $cmd"$'\n'* ]] || echo "$cmd"
   done
+}
+
+# insert_at <file> <line number> <text> [number of old lines to replace]
+# Replace the file in one step and keep its permissions and other content. Any
+# read or write failure leaves the original as it was.
+insert_at() {
+  local file="$1" number="$2" text="$3" replaced="${4:-0}" tmp
+  tmp="$(mktemp "$file.XXXXXX")" || return 1
+  if { (( number == 1 )) || head -n "$(( number - 1 ))" "$file" > "$tmp"; } &&
+    printf '%s\n' "$text" >> "$tmp" &&
+    tail -n "+$(( number + replaced ))" "$file" >> "$tmp" &&
+    chmod "$(/usr/bin/stat -f %Lp "$file")" "$tmp" &&
+    mv -f "$tmp" "$file"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
 }
 
 # ensure_loader <label> <command> <source line> <snippet containing that line>

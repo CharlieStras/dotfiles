@@ -185,7 +185,7 @@ fi
 
 # ── 6. Sync config files ─────────────────────────────────────────────────────
 # Before Oh My Zsh, so --keep-zshrc keeps this ~/.zshrc instead of writing its
-# template (which symlink.sh would then move to ~/.zshrc.bak), and before
+# template (which symlink.sh would then load on top of the repo copy), and before
 # NVM/SDKMAN, so their installers append to the final local ~/.zshrc
 echo "→ Syncing config files..."
 if ! bash "$DOTFILES_DIR/scripts/symlink.sh"; then

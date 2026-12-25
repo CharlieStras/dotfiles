@@ -16,10 +16,10 @@ never land in the repo.
 
 NVM and SDKMAN loaders are written to the local `~/.zshrc` by their own
 installers, not kept in `config/.zshrc`. `bootstrap.sh` restores a loader when
-a new Zsh lacks `nvm` or `sdk`. Keep config sync **before** the
-Oh My Zsh and NVM/SDKMAN steps in `bootstrap.sh`: otherwise Oh My Zsh writes
-its template `~/.zshrc` and the NVM/SDKMAN loaders land in a file that
-`symlink.sh` then moves to `*.bak`.
+a new Zsh lacks `nvm` or `sdk`. Keep config sync **before** the Oh My Zsh and
+NVM/SDKMAN steps in `bootstrap.sh`: otherwise Oh My Zsh writes its template
+`~/.zshrc`, which `symlink.sh` keeps below the repo reference, so the template
+overrides the repo's theme and plugins.
 
 ## Project Structure
 ```
@@ -28,8 +28,8 @@ dotfiles/
 ├── Brewfile                # Homebrew and Mac App Store packages
 ├── config/                 # Files linked into $HOME (incl. .config/git/ignore)
 ├── scripts/
-│   ├── symlink.sh          # Links config/ into $HOME, *.bak on conflict;
-│   │                       #   writes ~/.zshrc, ~/.gitconfig that load the repo
+│   ├── symlink.sh          # Links config/ into $HOME, unused *.bak name on conflict;
+│   │                       #   makes ~/.zshrc, ~/.gitconfig load the repo
 │   ├── install-helpers.sh  # Installer downloads, ~/.zshrc loader repair
 │   ├── install-node-tools.sh # Global npm tools for Neovim and TypeScript
 │   ├── install-sdkman.sh   # SDKMAN, Java, Maven and sbt (Bash 4+)
@@ -97,5 +97,5 @@ After this, non-conforming commit messages are rejected locally.
   elevated privileges on first launch.
 - `scripts/macos-defaults.sh` changes user-level system behaviour; read it
   before running.
-- `scripts/symlink.sh` backs up existing non-symlink targets as `*.bak` — do
+- `scripts/symlink.sh` backs up existing targets as `*.bak`, `*.bak.1`, ... — do
   not commit those backups (already covered by `.gitignore`).

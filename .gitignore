@@ -20,6 +20,7 @@ Session.vim
 
 # ── Backups created by scripts/symlink.sh ─────────────────────────────────────
 *.bak
+*.bak.[0-9]*
 *.orig
 
 # ── Local-only overrides (not tracked) ────────────────────────────────────────

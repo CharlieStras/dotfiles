@@ -8,7 +8,7 @@ Personal macOS setup — bootstraps a fresh machine with Homebrew packages, shel
 - **Declarative package management** via `Brewfile` (`brew bundle`).
 - **Neovim nightly** with daily update checks, locked plugins and local rollback.
 - **Node.js via NVM**: installs a pinned NVM release and selects the latest LTS Node.js by default.
-- **Safe linking** of config files into `$HOME` — existing regular files are backed up as `*.bak` before being replaced.
+- **Safe linking** of config files into `$HOME` — anything replaced is first moved to `*.bak`, `*.bak.1`, and so on, so older backups are never overwritten.
 - **Machine-local settings stay local**: `~/.zshrc` and `~/.gitconfig` are local files that load the repo copies instead of symlinks, so installers and `git config --global` never write into the repo.
 - **Opt-in macOS defaults** (Dock auto-hide, etc.) applied only after confirmation.
 - **Idempotent**: re-running the script skips anything already installed or linked.
@@ -87,7 +87,7 @@ directly bypasses the menu and requires you to sign in first for store apps.
 3. Installs **Homebrew**, offers [App Store sign-in](#mac-app-store-sign-in) when needed, and runs `brew bundle`. On Apple Silicon this includes the Herdr desktop app (`herdr-app`).
 4. Sets up **Rust** with the stable toolchain via Homebrew's `rustup`, so blink.cmp can build its native fuzzy matcher (without it, blink.cmp warns and falls back to Lua).
 5. Installs the [official Neovim nightly](https://github.com/neovim/neovim/releases/tag/nightly) for Apple Silicon or Intel under `~/.local`. The installer uses the Command Line Tools' Python 3 and verifies the archive against GitHub's SHA-256 before extracting it.
-6. Symlinks the files in `config/` into `$HOME` and writes local `~/.zshrc` / `~/.gitconfig` files that load `config/.zshrc` / `config/.gitconfig`, via `scripts/symlink.sh`.
+6. Symlinks the files in `config/` into `$HOME` and makes local `~/.zshrc` / `~/.gitconfig` files load `config/.zshrc` / `config/.gitconfig`, via `scripts/symlink.sh`. Existing local settings are kept and override the repo.
 7. Installs **Oh My Zsh** (unattended mode, keeping the `~/.zshrc` written in the previous step, so its template never replaces it).
 8. Installs **NVM**, then installs the latest LTS **Node.js**, sets it as the default, and installs global Node.js editor tools.
 9. Installs **SDKMAN** using Bash 4 or newer from the Brewfile, then installs **Java**, **Maven**, and **sbt**.
@@ -174,7 +174,8 @@ Run the offline snapshot tests on macOS with
 /usr/bin/python3 -B tests/test_bootstrap.py
 ```
 
-These tests simulate failed downloads, failed installers and missing loaders.
+These tests simulate failed downloads, failed installers, missing loaders,
+existing config files and backups.
 They run a copy of the repo with a temporary home directory and mock commands.
 A macOS sandbox blocks network access, the real Homebrew and writes outside
 the temporary directory. They need Homebrew's Bash from the Brewfile.
@@ -277,7 +278,7 @@ Projects should still pin TypeScript, ESLint, and Prettier in their own
 Whole directories (e.g. `.config/nvim`, `.config/tmux`) go in the `DIRS` array instead.
 
 Missing parent directories (e.g. `~/.config/git`) are created automatically.
-Existing non-symlink files at the destination are moved to `<file>.bak` before being replaced, so you won't lose local changes.
+Existing files, directories and links to other places are moved to the first unused name among `<file>.bak`, `<file>.bak.1`, and so on, so neither local changes nor older backups are lost.
 
 ### Machine-local settings
 
@@ -302,8 +303,17 @@ Keep machine-specific settings and secrets out of the repo:
   managed `core.hooksPath`). That file only `[include]`s `config/.gitconfig`,
   so `git config --global` and tools that call it write there, not into the repo.
 
-If a regular `~/.zshrc` or `~/.gitconfig` already existed, it is moved to
-`*.bak`; copy any settings you still need back into the new local file.
+If a `~/.zshrc` or `~/.gitconfig` already exists without loading the repo copy,
+the script adds the reference at the top. Your settings follow it and win over
+the repo's. If the file is a symlink to somewhere else, its content is copied to
+a local file and the link is kept as a backup.
+
+If you move the checkout, run `bash scripts/symlink.sh` from its new place. It
+updates the reference that it wrote before, and leaves references that you
+wrote yourself alone.
+
+An existing `~/.zshrc` that loads Oh My Zsh itself keeps working, but loads it
+twice. Remove its own Oh My Zsh lines to start faster.
 
 ### Tweak macOS defaults
 
@@ -322,7 +332,7 @@ The bootstrap script is safe to re-run — it will:
 - Keep the managed Neovim version on re-runs. Use `nvim-update` to upgrade.
 - Keep NVM at the pinned version, update the `default` alias to the latest LTS Node.js, and update global Node.js editor tools.
 - Keep existing SDKMAN defaults for Java, Maven, and sbt. Install only missing defaults and leave other installed versions in place. If an older JDK prevents sbt from starting, use `sdk list java` to find the recommended identifier, then run `sdk install java` and `sdk default java <identifier>`.
-- Skip symlinks that already point to the correct target, and leave `~/.zshrc` / `~/.gitconfig` alone if they already load the repo copies.
+- Skip symlinks that already lead to the correct target, and leave `~/.zshrc` / `~/.gitconfig` alone if they already load the repo copies. A commented-out reference does not count.
 - Restore a missing NVM or SDKMAN loader in `~/.zshrc`. Working loaders are not added again.
 
 ## License

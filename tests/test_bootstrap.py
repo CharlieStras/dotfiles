@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 # DOTFILES_TEST_SOURCE lets the same tests run against another checkout.
@@ -400,6 +401,13 @@ class Bootstrap(unittest.TestCase):
                 self.bootstrap()
                 self.assertEqual(self.zshrc.read_text(), zshrc)
 
+    def test_detection_needs_no_temporary_files(self):
+        # Bash 3.2 falls back to the working directory, so use one outside the sandbox.
+        self.bootstrap()
+        script = f'source "{self.repo}/scripts/install-helpers.sh"; cd /; missing_in_new_zsh nvm sdk'
+        result = self.sandboxed("/bin/bash", "-c", script, TMPDIR="/nonexistent", PATH="/usr/bin:/bin")
+        self.assertEqual(result.stdout, "")
+
     def test_ineffective_loader_fails_without_growing(self):
         self.bootstrap()
         self.zshrc.write_text(self.source_line() + "return\n")
@@ -408,6 +416,236 @@ class Bootstrap(unittest.TestCase):
         once = self.zshrc.read_text()
         self.bootstrap(succeeds=False)
         self.assertEqual(self.zshrc.read_text(), once)
+
+    # Existing config files and backups
+
+    def symlink(self, succeeds=True):
+        result = self.sandboxed("/bin/bash", str(self.repo / "scripts/symlink.sh"),
+                                PATH=f"{self.mock}/bin:/usr/bin:/bin:/usr/sbin:/sbin")
+        self.assertEqual(result.returncode == 0, succeeds, result.stdout)
+        self.assertFalse(list(self.home.glob(".*.??????")), "temporary file left behind")
+        return result.stdout
+
+    def git_value(self, key):
+        # Apple's git launcher may first warn that the sandbox blocks its cache.
+        output = self.sandboxed("/usr/bin/git", "config", "--global", "--includes", key, PATH="/usr/bin:/bin").stdout
+        return output.splitlines()[-1]
+
+    def test_custom_zshrc_and_backups_are_kept(self):
+        custom = "export EDITOR=nano\nalias mine='echo kept'"  # no trailing newline
+        self.zshrc.write_text(custom)
+        self.zshrc.chmod(0o600)
+        backups = {".zshrc.bak": "oldest", ".zshrc.bak.1": "older", ".gitconfig.bak": "git"}
+        for name, text in backups.items():
+            (self.home / name).write_text(text)
+        self.bootstrap()
+        once = self.zshrc.read_text()
+        self.assertIn(self.source_line(), once)
+        self.assertIn(custom + "\n", once)
+        self.assertLess(once.index(self.source_line()), once.index(custom))
+        self.assertFalse(self.zshrc.is_symlink())
+        self.assertEqual(self.zshrc.stat().st_mode & 0o777, 0o600)
+        shell = self.sandboxed("/bin/zsh", "-lic", 'print "$EDITOR $aliases[mine] $aliases[vim]"', PATH="/usr/bin:/bin")
+        self.assertIn("nano echo kept nvim", shell.stdout)
+        self.assert_shell_works()
+        self.bootstrap()
+        self.assertEqual(self.zshrc.read_text(), once)
+        self.assertEqual({p.name: p.read_text() for p in self.home.glob(".*.bak*")}, backups)
+
+    def test_custom_gitconfig_overrides_the_repo(self):
+        path = self.home / ".gitconfig"
+        custom = "[user]\n\temail = work@example.com\n[core]\n\thooksPath = ~/hooks"  # no trailing newline
+        path.write_text(custom)
+        self.symlink()
+        self.assertTrue(path.read_text().endswith("\n" + custom))
+        self.assertEqual(self.git_value("user.email"), "work@example.com")
+        self.assertEqual(self.git_value("core.hooksPath"), "~/hooks")
+        self.assertEqual(self.git_value("alias.st"), "status")
+        once = path.read_text()
+        self.assertIn("Skipping .gitconfig", self.symlink())
+        self.assertEqual(path.read_text(), once)
+        self.assertFalse(path.is_symlink())
+        self.assertEqual(list(self.home.glob(".*.bak*")), [])
+
+    def test_references_follow_a_moved_checkout(self):
+        gitconfig = self.home / ".gitconfig"
+        self.symlink()
+        first = {path: path.read_text() for path in (self.zshrc, gitconfig)}
+        own = {self.zshrc: "alias mine='echo kept'\nsource \"$HOME/mine/config/.zshrc\"\n",
+               gitconfig: "[include]\n  path = ~/mine/config/.gitconfig\n[user]\n\temail = work@example.com\n"}
+        old_repo = self.repo
+        self.repo = self.root / "moved checkout"
+        for name, unquoted, above in (("kept", False, ""), ("before quoting", True, ""),
+                                      ("lines above", False, "export ABOVE=1\n"), ("removed", False, "")):
+            if name == "removed":
+                shutil.move(str(old_repo), str(self.root / "gone"))
+            elif not self.repo.exists():
+                shutil.copytree(old_repo, self.repo, symlinks=True)
+            texts = {path: text + own[path] for path, text in first.items()}
+            texts[self.zshrc] = above + texts[self.zshrc]
+            if unquoted:
+                texts[gitconfig] = texts[gitconfig].replace('"', "")
+            for path, text in texts.items():
+                path.write_text(text)
+            with self.subTest(name):
+                self.symlink()
+                for path, text in texts.items():
+                    expected = text.replace(str(old_repo), str(self.repo))
+                    if unquoted and path == gitconfig:
+                        expected = expected.replace(f"{self.repo}/config/.gitconfig", f'"{self.repo}/config/.gitconfig"')
+                    self.assertEqual(path.read_text(), expected)
+                self.assertEqual(self.git_value("alias.st"), "status")
+                self.assertIn("Skipping .zshrc", self.symlink())
+
+    def test_other_references_are_not_replaced(self):
+        # Without this script's comment or position, they belong to the user.
+        own = {self.zshrc: f'source "{self.root}/other/config/.zshrc"\n',
+               self.home / ".gitconfig": '[user]\n\tname = me\n[include]\n  path = "/other/config/.gitconfig"\n'}
+        for path, text in own.items():
+            path.write_text(text)
+        self.symlink()
+        for path, text in own.items():
+            self.assertTrue(path.read_text().endswith("\n" + text), path.read_text())
+
+    def test_only_effective_references_count(self):
+        git = self.home / ".gitconfig"
+        os.symlink(self.repo, self.home / "alias")
+        zsh_line, git_path = self.source_line(), f"{self.repo}/config/.gitconfig"
+        for name, zshrc, gitconfig, effective in (
+                ("commented", "# " + zsh_line, f"[include]\n# path = {git_path}\n", False),
+                ("mentioned", f'NOTE="{self.repo}/config/.zshrc"\n', f"[note]\n\tpath = {git_path}\n", False),
+                ("unreachable", "return\n" + zsh_line, f'[includeIf "gitdir:/none/"]\n\tpath = {git_path}\n', False),
+                ("home variable", "source $HOME/alias/config/.zshrc\n", "[include]\npath = ~/alias/config/.gitconfig\n", True),
+                ("nested", "[[ -n $HOME ]] && . ~/nested\n", "[include]\npath = nested.git\n", True)):
+            (self.home / "nested").write_text(zsh_line)
+            (self.home / "nested.git").write_text(f"[include]\npath = {git_path}\n")
+            self.zshrc.write_text(zshrc)
+            git.write_text(gitconfig)
+            with self.subTest(name):
+                self.symlink()
+                once = self.zshrc.read_text(), git.read_text()
+                self.assertEqual(once == (zshrc, gitconfig), effective)
+                self.assertTrue(once[0].endswith(zshrc) and once[1].endswith(gitconfig))
+                self.assertEqual(self.git_value("alias.st"), "status")
+                shell = self.sandboxed("/bin/zsh", "-lic", 'print "vim=$aliases[vim]"', PATH="/usr/bin:/bin")
+                self.assertIn("vim=nvim", shell.stdout)
+                self.symlink()
+                self.assertEqual((self.zshrc.read_text(), git.read_text()), once)
+
+    def test_background_job_in_zshrc_does_not_block(self):
+        # The job inherits the output of the new shell and outlives it.
+        self.zshrc.write_text("sleep 60 &\n")
+        start = time.monotonic()
+        self.symlink()
+        self.assertIn(self.source_line(), self.zshrc.read_text())
+        script = f'source "{self.repo}/scripts/install-helpers.sh"; missing_in_new_zsh nvm'
+        result = self.sandboxed("/bin/bash", "-c", script, PATH="/usr/bin:/bin")
+        self.assertEqual(result.stdout, "nvm\n")
+        self.assertLess(time.monotonic() - start, 30)
+
+    def test_copy_of_a_read_only_zshrc_is_writable(self):
+        managed = self.home / "managed-zshrc"
+        managed.write_text("alias mine=true\n")
+        managed.chmod(0o444)
+        os.symlink(managed, self.zshrc)
+        self.bootstrap()
+        self.assertEqual(self.zshrc.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(managed.stat().st_mode & 0o777, 0o444)
+        self.assert_shell_works()
+
+    def test_zdotdir_does_not_grow_an_unused_zshrc(self):
+        (self.home / ".zshenv").write_text('ZDOTDIR="$HOME/zdotdir"\n')
+        self.zshrc.write_text("alias mine=true\n")
+        self.symlink()
+        once = self.zshrc.read_text()
+        self.assertIn(self.source_line(), once)
+        self.symlink()
+        self.assertEqual(self.zshrc.read_text(), once)
+
+    def test_broken_gitconfig_is_reported_and_kept(self):
+        path = self.home / ".gitconfig"
+        path.write_text("[broken\n")
+        self.assertIn("Git cannot read", self.symlink(succeeds=False))
+        self.assertEqual(path.read_text(), "[broken\n")
+
+    def test_existing_links_and_directories(self):
+        config = self.home / ".config"
+        nvim, tmux, git = config / "nvim", config / "tmux", config / "git/ignore"
+        managed = self.home / "managed"
+        (nvim / "lua").mkdir(parents=True)
+        (config / "nvim.bak").mkdir()
+        managed.mkdir()
+        (managed / "zshrc").write_text("alias mine=true\n")
+        git.parent.mkdir()
+        git.write_text("mine")
+        os.symlink(managed, tmux)
+        os.symlink("gone", config / "tmux.bak")  # a broken link is still a backup
+        os.symlink("managed/zshrc", self.zshrc)
+        os.symlink("gone", self.home / ".gitconfig")
+        self.symlink()
+
+        def links():
+            return {str(p.relative_to(self.home)): os.readlink(p) if p.is_symlink() else None
+                    for p in [*self.home.glob(".*"), *config.glob("*"), git, git.with_name("ignore.bak")]}
+
+        once = links()
+        self.assertTrue((config / "nvim.bak.1/lua").is_dir())
+        self.assertEqual(list((config / "nvim.bak").iterdir()), [])
+        self.assertEqual(once[".config/tmux.bak"], "gone")
+        self.assertEqual(once[".config/tmux.bak.1"], str(managed))
+        self.assertEqual((git.with_name("ignore.bak")).read_text(), "mine")
+        for path in (nvim, tmux, git):
+            self.assertTrue(path.samefile(self.repo / "config" / path.relative_to(self.home)))
+        # A linked file keeps working as a local copy; the original is untouched.
+        self.assertEqual(once[".zshrc.bak"], "managed/zshrc")
+        self.assertEqual(once[".gitconfig.bak"], "gone")
+        self.assertIsNone(once[".zshrc"])
+        self.assertIsNone(once[".gitconfig"])
+        self.assertTrue(self.zshrc.read_text().endswith("alias mine=true\n"))
+        self.assertEqual((managed / "zshrc").read_text(), "alias mine=true\n")
+        self.assertEqual(list(managed.iterdir()), [managed / "zshrc"])
+        self.symlink()
+        self.assertEqual(links(), once)
+
+    def test_backup_uses_the_first_free_number(self):
+        nvim = self.home / ".config/nvim"
+        nvim.mkdir(parents=True)
+        (nvim / "current").touch()
+        old = [nvim.with_name("nvim.bak"), nvim.with_name("nvim.bak.1")]
+        for path in old:
+            path.write_text(path.name)
+        self.symlink()
+        self.assertTrue((nvim.with_name("nvim.bak.2") / "current").exists())
+        self.assertEqual([path.read_text() for path in old], ["nvim.bak", "nvim.bak.1"])
+        self.symlink()
+        self.assertFalse(nvim.with_name("nvim.bak.3").exists())
+
+    def test_hard_link_to_the_repo_is_replaced(self):
+        config = self.repo / "config"
+        before = [(config / name).read_bytes() for name in (".zshrc", ".gitconfig")]
+        for name in (".zshrc", ".gitconfig"):
+            os.link(config / name, self.home / name)
+        self.bootstrap()
+        self.assertEqual([(config / name).read_bytes() for name in (".zshrc", ".gitconfig")], before)
+        self.assertEqual((config / ".zshrc").stat().st_nlink, 1)
+        self.assertTrue(self.zshrc.read_text().startswith("# Local zshrc"))
+        self.assert_shell_works()
+
+    def test_link_from_an_older_version_is_replaced(self):
+        for name in (".zshrc", ".gitconfig"):
+            os.symlink(self.repo / "config" / name, self.home / name)
+        before = (self.repo / "config/.zshrc").read_bytes()
+        self.symlink()
+        self.assertEqual((self.repo / "config/.zshrc").read_bytes(), before)
+        self.assertFalse(self.zshrc.is_symlink())
+        self.assertIn(self.source_line(), self.zshrc.read_text())
+        self.assertEqual(list(self.home.glob(".*.bak*")), [])
+
+    def test_linked_config_directory_is_left_alone(self):
+        os.symlink(self.repo / "config/.config", self.home / ".config")
+        self.symlink()
+        self.assertTrue((self.repo / "config/.config/nvim/init.lua").is_file())
+        self.assertFalse((self.repo / "config/.config/nvim").is_symlink())
 
     def test_repo_config_has_no_loaders(self):
         before = (self.repo / "config/.zshrc").read_bytes()
