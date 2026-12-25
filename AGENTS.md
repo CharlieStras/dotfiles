@@ -6,7 +6,7 @@ Command Line Tools, Homebrew, runs `brew bundle` against the `Brewfile`, sets
 up the stable Rust toolchain via `rustup`, installs the official Neovim nightly, links
 files in `config/` into `$HOME` via `scripts/symlink.sh`, installs Oh My Zsh,
 installs NVM with LTS Node.js and SDKMAN with
-Tencent Kona JDK 8, Maven, and sbt, and optionally applies macOS defaults via
+its recommended JDK, Maven, and sbt, and optionally applies macOS defaults via
 `scripts/macos-defaults.sh`.
 
 `symlink.sh` symlinks everything except `.zshrc` and `.gitconfig`: those are
@@ -31,9 +31,17 @@ dotfiles/
 │   ├── symlink.sh          # Links config/ into $HOME, *.bak on conflict;
 │   │                       #   writes ~/.zshrc, ~/.gitconfig that load the repo
 │   ├── install-helpers.sh  # Installer downloads, ~/.zshrc loader repair
+│   ├── install-node-tools.sh # Global npm tools for Neovim and TypeScript
+│   ├── install-sdkman.sh   # SDKMAN, Java, Maven and sbt (Bash 4+)
 │   ├── neovim.py           # Install, check, update and roll back Neovim
 │   ├── neovim-plugins.lua  # Headless lazy.nvim operations
-│   └── macos-defaults.sh   # macOS `defaults write` tweaks
+│   ├── macos-defaults.sh   # macOS `defaults write` tweaks
+│   └── test-bootstrap.sh   # Real install in a disposable Tart VM
+├── tests/
+│   ├── test_bootstrap.py   # Offline bootstrap tests (sandbox, mock commands)
+│   ├── test_neovim.py      # Offline tests for scripts/neovim.py
+│   └── verify-bootstrap.zsh # Environment checks run inside the VM
+├── .claude/skills/verify/  # Which checks to run before a commit or push
 ├── .githooks/
 │   └── commit-msg          # Conventional Commits validator (enable per clone)
 ├── COMMIT_CONVENTION.md    # Full commit message spec
@@ -73,6 +81,10 @@ Quick reference:
   `brewfile`, `bootstrap`, `git`, `readme`.
 - Subject ≤ 100 chars, imperative mood, no trailing period.
 - Split unrelated changes into separate commits.
+- This is a personal repo: commit directly to `main` by default. Use a
+  short-lived branch only for large or experimental work.
+- Ask before pushing. New Macs download `bootstrap.sh` from `main`, so a push
+  is a release.
 
 ### Enable the local commit-msg hook (one-time per clone)
 ```bash
