@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pty
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -36,6 +37,7 @@ case "$url" in
   *ohmyzsh*) name=omz ;;
   *nvm-sh*) name=nvm ;;
   *get.sdkman.io*) name=sdkman ;;
+  *dotfiles/main/bootstrap.sh) name=quickstart ;;
   *) echo "unexpected URL: $url" >&2; exit 99 ;;
 esac
 echo "curl $name" >> "$MOCK/calls"
@@ -190,7 +192,9 @@ class Bootstrap(unittest.TestCase):
                "USER": "tester", "TERM": "dumb", **env}
         return subprocess.run(["/usr/bin/sandbox-exec", "-p", profile, *command], env=env, cwd=self.home,
                               stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, timeout=120)
+                              text=True, timeout=120,
+                              # A background shell starts its children with SIGINT ignored.
+                              preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
 
     def bootstrap(self, succeeds=True, **kwargs):
         calls = self.mock / "calls"
@@ -304,6 +308,46 @@ class Bootstrap(unittest.TestCase):
                 summary = self.bootstrap(succeeds=False).split("Failed steps:")[1]
                 self.assertIn("Homebrew packages:", summary)
                 self.assertIn(f"stopped before it finished (exit status {status})", summary)
+
+    # Quick start command
+
+    def quick_start(self, shell, script, mode="", **kwargs):
+        self.mode("quickstart", mode)
+        (self.mock / "quickstart.sh").write_text("#!/usr/bin/env bash\n" + script)
+        (self.mock / "calls").write_text("")
+        readme = (REPO / "README.md").read_text()
+        block = readme.split("## Quick Start")[1].split("```bash\n")[1].split("```")[0]
+        result = self.sandboxed(shell, "-c", block, PATH=f"{self.mock}/bin:/usr/bin:/bin", **kwargs)
+        self.assertEqual(list((self.root / "tmp").iterdir()), [], "temporary directory left behind")
+        return result
+
+    def test_quick_start(self):
+        ran = 'touch "$MOCK/ran"\n'
+        for shell in ("/bin/bash", "/bin/zsh"):
+            for mode, status in (("fail", 56), ("empty", 1), ("html", 1), ("partial", 18)):
+                with self.subTest(shell=shell, mode=mode):
+                    self.assertEqual(self.quick_start(shell, ran, mode).returncode, status)
+                    self.assertFalse((self.mock / "ran").exists())
+                    self.assertFalse((self.mock / "partial-ran").exists())
+            for script, status in (("exit 7", 7), ("kill -INT $$", 130), ("true", 0)):
+                with self.subTest(shell=shell, script=script):
+                    self.assertEqual(self.quick_start(shell, ran + script).returncode, status)
+                    (self.mock / "ran").unlink()
+
+    def test_quick_start_keeps_standard_input(self):
+        script = 'read -r answer; echo "answer=$answer dir=$(dirname "${BASH_SOURCE[0]}")"; ls "$(dirname "$0")"\n'
+        for shell in ("/bin/bash", "/bin/zsh"):
+            with self.subTest(shell), tempfile.TemporaryFile() as stdin:
+                stdin.write(b"hello\n")
+                stdin.seek(0)
+                output = self.quick_start(shell, script, stdin=stdin).stdout
+                self.assertIn(f"answer=hello dir={self.root}/tmp/", output)
+                self.assertEqual(output.splitlines()[1:], ["bootstrap.sh"])
+
+    def test_quick_start_is_the_same_in_both_places(self):
+        block = (REPO / "README.md").read_text().split("## Quick Start")[1].split("```bash\n")[1].split("```")[0]
+        comment = "".join(f"#   {line}\n" for line in block.splitlines())
+        self.assertIn(comment, (REPO / "bootstrap.sh").read_text())
 
     # Remote installers
 

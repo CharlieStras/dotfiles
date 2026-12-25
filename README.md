@@ -25,12 +25,25 @@ Personal macOS setup — bootstraps a fresh machine with Homebrew packages, shel
 Run directly via `curl` on a fresh machine:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh -o /tmp/dotfiles-bootstrap.sh &&
-  bash /tmp/dotfiles-bootstrap.sh
+(
+  set -e
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles.XXXXXX")"
+  trap 'rm -rf "$dir"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh -o "$dir/bootstrap.sh"
+  if [[ "$(head -n 1 "$dir/bootstrap.sh")" != '#!'*bash ]]; then
+    echo "The download is empty or not a Bash script. Nothing was run." >&2
+    exit 1
+  fi
+  bash "$dir/bootstrap.sh"
+)
 ```
 
-Download the script before running it. With `bash -c "$(curl ...)"`, a failed
-download runs an empty script and exits with status 0.
+Paste the whole block into Zsh or Bash. It downloads to its own temporary
+directory, runs only a non-empty Bash script, removes the directory on success,
+failure or Ctrl-C, and returns the exit status of `bootstrap.sh`.
 
 Or clone first and run locally:
 
@@ -177,7 +190,7 @@ Run the offline snapshot tests on macOS with
 ```
 
 These tests simulate failed downloads, failed installers, missing loaders,
-existing config files and backups.
+existing config files and backups. They also run the Quick Start block above.
 They run a copy of the repo with a temporary home directory and mock commands.
 A macOS sandbox blocks network access, the real Homebrew and writes outside
 the temporary directory. They need Homebrew's Bash from the Brewfile.
