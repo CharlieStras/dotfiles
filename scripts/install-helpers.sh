@@ -3,6 +3,12 @@
 # Callers use these functions in conditions, where `set -e` is off, so every
 # failure is returned explicitly.
 
+# bootstrap.sh checks this, because a downloaded copy can meet an older checkout.
+# Raise both when a function here or a script that bootstrap.sh calls changes in
+# a way that the other side must know about.
+# shellcheck disable=SC2034
+HELPERS_VERSION=2
+
 # Fetch an installer to a file. Retry here because `curl --retry` ignores some
 # transient failures, such as an HTTP/2 503 reported as exit status 56.
 download_script() {
@@ -81,6 +87,12 @@ missing_in_new_zsh() {
   done
 }
 
+# Print the value of a variable in a new Zsh.
+value_in_new_zsh() {
+  # shellcheck disable=SC2016
+  new_zsh -lic 'print -r -- "@value ${(P)1}"' zsh "$1" 2>/dev/null | sed -n '/^@value /{s///p;q;}'
+}
+
 # insert_at <file> <line number> <text> [number of old lines to replace]
 # Replace the file in one step and keep its permissions and other content. Any
 # read or write failure leaves the original as it was.
@@ -98,23 +110,92 @@ insert_at() {
   return 1
 }
 
-# ensure_loader <label> <command> <source line> <snippet containing that line>
-# Append the snippet to the local ~/.zshrc unless a new shell already has the
-# command. Testing a real shell ignores commented-out loaders, which the NVM
-# and SDKMAN installers mistake for working ones.
+# Print the number of the first ~/.zshrc line that matches a pattern. Skip a
+# command continued from the line above, which a new line would break.
+line_before() {
+  PATTERN="$1" awk '
+    $0 ~ ENVIRON["PATTERN"] && previous !~ /[\\|&][[:space:]]*$/ { print NR; exit }
+    { previous = $0 }' "$HOME/.zshrc"
+}
+
+# ensure_loader <label> <command> <directory variable> <directory> <source line>
+#               [pattern of the first line that needs the command]
+# Add only the lines that a new shell needs to find the command. Testing a real
+# shell ignores commented-out loaders, which the NVM and SDKMAN installers
+# mistake for working ones, and accepts any loader the user wrote.
+# The source line must use $HOME so that it works wherever it is placed.
 ensure_loader() {
-  local label="$1" cmd="$2" source_line="$3" snippet="$4"
+  local label="$1" cmd="$2" var="$3" dir="$4" source_line="$5" dependent="${6:-}"
+  local value export_line number="" added=""
   if [[ -z "$(missing_in_new_zsh "$cmd")" ]]; then
     return 0
   fi
-  # Appending again would not help if our own line is active but has no effect.
+
+  # Adding it again would not help if our own line is active but has no effect.
   if ! grep -Fxq "$source_line" "$HOME/.zshrc"; then
-    echo "→ Adding the $label loader to ~/.zshrc..."
-    printf '\n%s\n' "$snippet" >> "$HOME/.zshrc" || return 1
+    echo "→ Adding the missing $label loader lines to ~/.zshrc..."
+    export_line="export $var=\"\$HOME/${dir#"$HOME"/}\""
+    value="$(value_in_new_zsh "$var")"
+    if [[ -z "$value" ]]; then
+      # Define the variable before the loader that already uses it, if any.
+      number="$(line_before "^[[:space:]]*(\\[\\[?|source|\\\\?\\.)[[:space:]].*[$][{]?$var")"
+      if [[ -n "$number" ]]; then
+        insert_at "$HOME/.zshrc" "$number" "$export_line" || return 1
+        if [[ -z "$(missing_in_new_zsh "$cmd")" ]]; then
+          return 0
+        fi
+      else
+        added="$export_line"$'\n'
+      fi
+    elif [[ ! "$value" -ef "$dir" ]]; then
+      added="$export_line"$'\n'
+    fi
+
+    number=""
+    if [[ -z "$added" && -n "$dependent" ]]; then
+      number="$(line_before "$dependent")"
+    fi
+    if [[ -n "$number" ]]; then
+      insert_at "$HOME/.zshrc" "$number" "$source_line" || return 1
+    else
+      printf '\n%s\n' "$added$source_line" >> "$HOME/.zshrc" || return 1
+    fi
     if [[ -z "$(missing_in_new_zsh "$cmd")" ]]; then
       return 0
     fi
   fi
   echo "✗ ~/.zshrc has the $label loader, but '$cmd' is missing in a new Zsh. Check ~/.zshrc for earlier errors." >&2
+  return 1
+}
+
+# Matches the path of NVM's completion file, not that of another tool, such as
+# Homebrew's bash_completion.
+NVM_COMPLETION_PATH='(NVM_DIR[}]?|[.]nvm)"?/bash_completion'
+
+# Add NVM's completion line if ~/.zshrc uses the installer's nvm.sh line. A
+# custom loader without completion is the user's choice, so leave it alone.
+ensure_nvm_completion() {
+  # shellcheck disable=SC2016
+  local line='[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"' state
+  [[ -s "$HOME/.nvm/bash_completion" ]] || return 0
+  if [[ -z "$(missing_in_new_zsh __nvm)" ]]; then
+    return 0
+  fi
+  # It only works after nvm.sh, so an earlier line does not count. An indented
+  # nvm.sh line can be in a function that loads nvm later, so it is custom.
+  state="$(LINE="$line" COMPLETION="^[^#]*$NVM_COMPLETION_PATH" awk '
+    /^\[ -s "[^"]*nvm\.sh" \] && \\\. "/ { state = "missing"; next }
+    state && $0 ~ ENVIRON["COMPLETION"] { state = index($0, ENVIRON["LINE"]) == 1 ? "standard" : "custom" }
+    END { print state }' "$HOME/.zshrc")" || return 1
+  if [[ "$state" == missing ]]; then
+    echo "→ Adding the missing NVM completion line to ~/.zshrc..."
+    printf '\n%s\n' "$line" >> "$HOME/.zshrc" || return 1
+    if [[ -z "$(missing_in_new_zsh __nvm)" ]]; then
+      return 0
+    fi
+  elif [[ "$state" != standard ]]; then
+    return 0
+  fi
+  echo "✗ ~/.zshrc has NVM's completion line, but it has no effect in a new Zsh. Check ~/.zshrc for earlier errors." >&2
   return 1
 }

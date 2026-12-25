@@ -45,7 +45,7 @@ to take effect. If a step fails, see [Failures and retries](#failures-and-retrie
 
 Re-running the `curl` command is safe: it reuses an existing `~/dotfiles`
 checkout instead of cloning again. It does not `git pull`, and it stops if the
-checkout is too old for the downloaded script.
+checkout does not fit the downloaded script.
 
 The repo is cloned over HTTPS because a fresh machine has no SSH key yet. Once
 your key is added to GitHub, switch the remote so you can push:
@@ -98,10 +98,11 @@ directly bypasses the menu and requires you to sign in first for store apps.
    dependency of `jdtls`. Check the active JDK in a new terminal with
    `sdk current java` and `java -version`.
 
-   The NVM and SDKMAN installers append their loaders to the local `~/.zshrc`,
-   which is why config sync runs before them. The script then opens a new Zsh
-   to test `nvm` and `sdk` separately, and appends a loader only if its command
-   is missing. The rest of `~/.zshrc` stays as it is.
+   The NVM and SDKMAN installers run with their own shell profile edits turned
+   off, because they can repeat lines or damage an unfinished one. The script
+   opens a new Zsh to test `nvm` and `sdk` separately, and adds only the loader
+   lines that are missing from the local `~/.zshrc`. The rest of the file stays
+   as it is. Bash profiles are not changed.
 10. Prompts before applying **macOS system preferences** via `scripts/macos-defaults.sh`.
 11. Checks that a new Zsh finds `nvm`, `node`, `sdk`, `java`, `mvn` and `sbt`, then prints the result.
 
@@ -286,10 +287,12 @@ Keep machine-specific settings and secrets out of the repo:
 
 - **Zsh**: put them in `~/.zshrc` below the `source` line, or in
   `~/.zshrc.local`, which `config/.zshrc` sources last if it exists. Installers
-  that append to `~/.zshrc` now write to that local file, not into the repo.
-  This includes the NVM and SDKMAN loaders: `config/.zshrc` does not load
-  them. If `~/.zshrc` is deleted or regenerated, run `bash bootstrap.sh` to
-  restore them without reinstalling either tool. It appends these lines:
+  that append to `~/.zshrc` write to that local file, not into the repo.
+  `bootstrap.sh` also adds the NVM and SDKMAN loaders there, because
+  `config/.zshrc` does not load them. If lines are lost, run
+  `bash bootstrap.sh` to restore them without reinstalling either tool. It adds
+  only the missing ones of these lines, and leaves any other loader that works
+  alone, including one in `~/.zshrc.local`:
 
   ```zsh
   export NVM_DIR="$HOME/.nvm"
@@ -333,7 +336,7 @@ The bootstrap script is safe to re-run — it will:
 - Keep NVM at the pinned version, update the `default` alias to the latest LTS Node.js, and update global Node.js editor tools.
 - Keep existing SDKMAN defaults for Java, Maven, and sbt. Install only missing defaults and leave other installed versions in place. If an older JDK prevents sbt from starting, use `sdk list java` to find the recommended identifier, then run `sdk install java` and `sdk default java <identifier>`.
 - Skip symlinks that already lead to the correct target, and leave `~/.zshrc` / `~/.gitconfig` alone if they already load the repo copies. A commented-out reference does not count.
-- Restore a missing NVM or SDKMAN loader in `~/.zshrc`. Working loaders are not added again.
+- Restore missing NVM or SDKMAN loader lines in `~/.zshrc`. Working lines are not added again.
 
 ## License
 

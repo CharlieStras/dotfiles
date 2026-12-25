@@ -14,12 +14,16 @@ local files that `source` / `[include]` the repo copies, so installer appends
 and `git config --global` writes (work email, managed `core.hooksPath`, ...)
 never land in the repo.
 
-NVM and SDKMAN loaders are written to the local `~/.zshrc` by their own
-installers, not kept in `config/.zshrc`. `bootstrap.sh` restores a loader when
-a new Zsh lacks `nvm` or `sdk`. Keep config sync **before** the Oh My Zsh and
-NVM/SDKMAN steps in `bootstrap.sh`: otherwise Oh My Zsh writes its template
-`~/.zshrc`, which `symlink.sh` keeps below the repo reference, so the template
-overrides the repo's theme and plugins.
+NVM and SDKMAN loaders live in the local `~/.zshrc`, not in `config/.zshrc`.
+`bootstrap.sh` turns off the installers' own profile edits and adds only the
+missing loader lines when a new Zsh lacks `nvm` or `sdk`. Keep config sync
+**before** the Oh My Zsh and NVM/SDKMAN steps in `bootstrap.sh`: otherwise Oh
+My Zsh writes its template `~/.zshrc`, which `symlink.sh` keeps below the repo
+reference, so the template overrides the repo's theme and plugins.
+
+A downloaded `bootstrap.sh` can meet an older `~/dotfiles`. When it needs newer
+scripts, raise `HELPERS_VERSION` in both `bootstrap.sh` and
+`scripts/install-helpers.sh`, so it stops before changing anything.
 
 ## Project Structure
 ```

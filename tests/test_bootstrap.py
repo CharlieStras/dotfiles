@@ -50,6 +50,9 @@ case "$mode" in
     if [[ ! -e "$MOCK/$name.tried" ]]; then touch "$MOCK/$name.tried"; exit 56; fi
     cat "$MOCK/$name.sh" ;;
   noop) printf '#!/bin/bash\nexit 0\n' ;;
+  # get.sdkman.io leaves the profile edits out of the script on request.
+  "") if [[ "$url" == *"?rcupdate=false" ]]; then printf '#!/bin/bash\nrcupdate=false\n'; fi
+    cat "$MOCK/$name.sh" ;;
   broken) printf '#!/bin/bash\nexit 7\n' ;;
   *) cat "$MOCK/$name.sh" ;;
 esac
@@ -76,10 +79,16 @@ echo 'omz() { :; }' > "$HOME/.oh-my-zsh/oh-my-zsh.sh"
 """
 
 # The profile edits below copy the upstream installers, including their greps
-# that also match commented-out lines.
+# that also match commented-out lines. Like upstream, each script finds its own
+# directory if the variable is unset, and NVM completion needs nvm first.
 NVM = r"""#!/bin/bash
 mkdir -p "$NVM_DIR"
+cat > "$NVM_DIR/bash_completion" <<'INNER'
+if ! command -v nvm >/dev/null; then return; fi
+__nvm() { :; }
+INNER
 cat > "$NVM_DIR/nvm.sh" <<'INNER'
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 nvm() {
   case "$1" in
     --version) echo 0.40.4 ;;
@@ -107,6 +116,7 @@ SDKMAN = r"""#!/bin/bash
 (( BASH_VERSINFO[0] >= 4 )) || exit 1
 mkdir -p "$SDKMAN_DIR/bin" "$SDKMAN_DIR/candidates"
 cat > "$SDKMAN_DIR/bin/sdkman-init.sh" <<'INNER'
+export SDKMAN_DIR="${SDKMAN_DIR:-$HOME/.sdkman}"
 SDKMAN_CANDIDATES_DIR="$SDKMAN_DIR/candidates"
 sdk() {
   local name="$2" bin="$SDKMAN_CANDIDATES_DIR/$2/current/bin"
@@ -119,7 +129,7 @@ for candidate in java maven sbt; do
   PATH="$SDKMAN_CANDIDATES_DIR/$candidate/current/bin:$PATH"
 done
 INNER
-if [[ -z $(grep 'sdkman-init.sh' "$HOME/.zshrc") ]]; then
+if [[ "$rcupdate" != false && -z $(grep 'sdkman-init.sh' "$HOME/.zshrc") ]]; then
   echo -e "\n#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!
 export SDKMAN_DIR=\"$SDKMAN_DIR\"
 [[ -s \"$SDKMAN_DIR/bin/sdkman-init.sh\" ]] && source \"$SDKMAN_DIR/bin/sdkman-init.sh\"" >> "$HOME/.zshrc"
@@ -320,7 +330,27 @@ class Bootstrap(unittest.TestCase):
         (self.home / "dotfiles/scripts/install-helpers.sh").unlink()
         result = self.sandboxed("/bin/bash", str(self.home / "bootstrap.sh"), PATH=f"{self.mock}/bin:/usr/bin:/bin")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("is outdated", result.stdout)
+        self.assertIn("incompatible versions", result.stdout)
+
+    def test_checkout_with_other_scripts_is_not_used(self):
+        self.repo.rename(self.home / "dotfiles")
+        self.repo = self.home
+        shutil.move(str(self.home / "dotfiles/bootstrap.sh"), self.home)
+        helpers = self.home / "dotfiles/scripts/install-helpers.sh"
+        text = helpers.read_text()
+        (self.home / ".nvm").mkdir()
+        (self.home / ".nvm/nvm.sh").write_text("nvm() { echo 0.40.4; }\n")
+        self.zshrc.write_text("# mine\n")
+        for name, old in (("older", "HELPERS_VERSION=1"), ("newer", "HELPERS_VERSION=3"), ("without a version", "")):
+            helpers.write_text(text.replace("HELPERS_VERSION=2", old))
+            with self.subTest(name):
+                # A value from the environment must not count.
+                result = self.sandboxed("/bin/bash", str(self.home / "bootstrap.sh"), HELPERS_VERSION="2",
+                                        PATH=f"{self.mock}/bin:/usr/bin:/bin")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("incompatible versions", result.stdout)
+                self.assertEqual(self.zshrc.read_text(), "# mine\n")
+                self.assertFalse((self.mock / "calls").exists(), "ran a setup step")
 
     def test_incomplete_oh_my_zsh_is_reported(self):
         (self.home / ".oh-my-zsh").mkdir()
@@ -338,11 +368,21 @@ class Bootstrap(unittest.TestCase):
 
     # Loaders in ~/.zshrc
 
+    # What the installers write if they may edit ~/.zshrc
+    UPSTREAM_NVM = """
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"  # This loads nvm
+[ -s "$NVM_DIR/bash_completion" ] && \\. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
+"""
+    UPSTREAM_SDKMAN = """
+#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!
+export SDKMAN_DIR="$HOME/.sdkman"
+[[ -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]] && source "$SDKMAN_DIR/bin/sdkman-init.sh"
+"""
+
     def test_missing_loaders_are_restored(self):
         self.bootstrap()
-        original = self.zshrc.read_text()
-        nvm_part, _, sdkman_part = original.partition("#THIS MUST")
-        nvm_only, sdkman_only = nvm_part, self.source_line() + "#" + sdkman_part
+        nvm_only, sdkman_only = self.source_line() + self.UPSTREAM_NVM, self.source_line() + self.UPSTREAM_SDKMAN
         custom = "alias mine='echo kept'\nexport CUSTOM=1"  # no trailing newline
         for name, before in (("sdkman", nvm_only), ("nvm", sdkman_only), ("both", self.source_line())):
             before += custom
@@ -355,7 +395,7 @@ class Bootstrap(unittest.TestCase):
                 self.assertEqual(after.count('&& source "$HOME/.sdkman/bin/sdkman-init.sh"'), 0 if name == "nvm" else 1)
                 self.assertFalse([c for c in self.calls if c.startswith("curl")], "reinstalled a component")
                 self.assert_shell_works()
-                self.bootstrap()
+                self.assertNotIn("Adding", self.bootstrap())
                 self.assertEqual(self.zshrc.read_text(), after)
                 self.assertFalse((self.home / ".zshrc.bak").exists())
 
@@ -392,14 +432,152 @@ class Bootstrap(unittest.TestCase):
         self.bootstrap()
         loaders = ('export NVM_DIR=~/.nvm\n. ~/.nvm/nvm.sh\n'
                    'export SDKMAN_DIR=~/.sdkman; source $SDKMAN_DIR/bin/sdkman-init.sh\n')
-        original = self.zshrc.read_text()
-        for name, zshrc, local in (("upstream", original, ""), ("custom", self.source_line() + loaders, ""),
+        upstream = self.source_line() + self.UPSTREAM_NVM + self.UPSTREAM_SDKMAN
+        for name, zshrc, local in (("own", self.zshrc.read_text(), ""), ("upstream", upstream, ""), ("custom", self.source_line() + loaders, ""),
                                    (".zshrc.local", self.source_line(), loaders)):
             self.zshrc.write_text(zshrc)
             (self.home / ".zshrc.local").write_text(local)
             with self.subTest(name):
                 self.bootstrap()
                 self.assertEqual(self.zshrc.read_text(), zshrc)
+
+    # Partly missing loaders. Expected results list every line, so a duplicate fails.
+
+    NVM_EXPORT = 'export NVM_DIR="$HOME/.nvm"'
+    NVM_SOURCE = '[ -s "$NVM_DIR/nvm.sh" ] && \\. "$NVM_DIR/nvm.sh"  # This loads nvm'
+    NVM_COMPLETION = '[ -s "$NVM_DIR/bash_completion" ] && \\. "$NVM_DIR/bash_completion"'
+    NVM_ADDED = '[ -s "$HOME/.nvm/nvm.sh" ] && \\. "$HOME/.nvm/nvm.sh"'
+    SDK_EXPORT = 'export SDKMAN_DIR="$HOME/.sdkman"'
+    SDK_SOURCE = '[[ -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]] && source "$SDKMAN_DIR/bin/sdkman-init.sh"'
+    SDK_ADDED = '[[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"'
+
+    def check_repair(self, before, expected, completion=True, installed=True):
+        """Write the lines below the repo reference, then compare every non-blank line."""
+        if not installed:
+            for name in (".nvm", ".sdkman"):
+                shutil.rmtree(self.home / name, ignore_errors=True)
+        self.zshrc.write_text(self.source_line() + "\n".join(before))  # no trailing newline
+        self.bootstrap()
+        after = self.zshrc.read_text()
+        self.assertEqual([line for line in after.splitlines()[1:] if line], expected)
+        self.assertEqual([c for c in self.calls if c.startswith("curl")],
+                         [] if installed else ["curl nvm", "curl sdkman"])
+        self.assert_shell_works()
+        if not installed:
+            errors = self.sandboxed("/bin/zsh", "-lic", ":", PATH="/usr/bin:/bin").stdout
+            self.assertNotIn(".zshrc:", errors)
+        output = self.sandboxed("/bin/zsh", "-lic", 'print "completion=$+functions[__nvm]"', PATH="/usr/bin:/bin")
+        self.assertIn(f"completion={int(completion)}", output.stdout)
+        self.bootstrap()
+        self.assertEqual(self.zshrc.read_text(), after)
+
+    def test_partly_missing_nvm_loader(self):
+        self.bootstrap()
+        sdk, mine = [self.SDK_EXPORT, self.SDK_SOURCE], ["alias mine='echo kept'"]
+        export, source, completion, added = self.NVM_EXPORT, self.NVM_SOURCE, self.NVM_COMPLETION, self.NVM_ADDED
+        for name, before, after in (
+                ("source", [export, completion], [export, added, completion]),
+                ("commented source", [export, "# " + source, completion], [export, "# " + source, added, completion]),
+                ("directory", [source, completion], [export, source, completion]),
+                ("directory after use", [source, completion, export], [source, added, completion, export]),
+                ("only completion", [completion], [export, added, completion])):
+            with self.subTest(name):
+                self.check_repair(mine + before + sdk, mine + after + sdk)
+        for name, before in (("completion", [export, source]),
+                             ("commented completion", [export, source, "# " + completion])):
+            with self.subTest(name):
+                self.check_repair(before + sdk + mine, before + sdk + mine + [completion])
+        with self.subTest("only directory"):
+            self.check_repair([export] + sdk + mine, [export] + sdk + mine + [added, completion])
+
+    def test_new_install_with_a_partial_loader(self):
+        # The installers would repeat the directory, or join their line to the last one.
+        self.bootstrap()
+        nvm = [self.NVM_EXPORT, self.NVM_ADDED, self.NVM_COMPLETION]
+        sdk = [self.SDK_EXPORT, self.SDK_ADDED]
+        for name, before, after in (
+                ("nothing", [], nvm + sdk),
+                ("NVM without completion", [self.NVM_EXPORT, self.NVM_SOURCE],
+                 [self.NVM_EXPORT, self.NVM_SOURCE, self.NVM_COMPLETION] + sdk),
+                ("only NVM_DIR", [self.NVM_EXPORT], nvm + sdk),
+                ("only SDKMAN_DIR", [self.SDK_EXPORT], [self.SDK_EXPORT] + nvm + [self.SDK_ADDED]),
+                ("complete", nvm + sdk, nvm + sdk)):
+            with self.subTest(name):
+                self.check_repair(before, after, installed=False)
+
+    def test_completion_of_another_tool_does_not_count(self):
+        self.bootstrap()
+        sdk, nvm = [self.SDK_EXPORT, self.SDK_SOURCE], [self.NVM_EXPORT, self.NVM_SOURCE]
+        other = '[[ -r "/opt/homebrew/etc/profile.d/bash_completion.sh" ]] && : bash_completion'
+        self.check_repair(sdk + nvm + [other], sdk + nvm + [other, self.NVM_COMPLETION])
+        for line in ('[ -s "${NVM_DIR}/bash_completion" ] && . "${NVM_DIR}/bash_completion"',
+                     '. "$NVM_DIR"/bash_completion', ". ~/.nvm/bash_completion"):
+            with self.subTest(line):
+                self.check_repair(sdk + nvm + [other, line], sdk + nvm + [other, line])
+
+    def test_loader_is_not_added_to_the_block_of_another_tool(self):
+        self.bootstrap()
+        sdk = [self.SDK_EXPORT, self.SDK_SOURCE]
+        block = ["if false; then", '  [ -s "/other/bash_completion" ] && . "/other/bash_completion"', "fi"]
+        plain = ['[ -s "/other/bash_completion" ] && . "/other/bash_completion"']
+        for name, other in (("block", block), ("plain", plain)):
+            with self.subTest(name):
+                before = sdk + [self.NVM_EXPORT] + other
+                self.check_repair(before, before + [self.NVM_ADDED, self.NVM_COMPLETION])
+
+    def test_ineffective_completion_fails_without_growing(self):
+        self.bootstrap()
+        for name, rest in (("missing", ""), ("own line", self.NVM_COMPLETION + "\n"),
+                           ("upstream line", self.NVM_COMPLETION + "  # This loads nvm bash_completion\n")):
+            self.zshrc.write_text(self.source_line() + "\n".join(
+                [self.SDK_EXPORT, self.SDK_SOURCE, self.NVM_EXPORT, self.NVM_SOURCE, "return", rest]))
+            with self.subTest(name):
+                output = self.bootstrap(succeeds=False)
+                self.assertIn("completion line, but it has no effect", output)
+                self.assertIn("could not add its completion", output)
+                once = self.zshrc.read_text()
+                self.assertEqual(once.count("&& \\. \"$NVM_DIR/bash_completion"), 1)
+                self.bootstrap(succeeds=False)
+                self.assertEqual(self.zshrc.read_text(), once)
+        with self.subTest("a custom condition is the user's choice"):
+            self.zshrc.write_text(self.source_line() + "\n".join(
+                [self.SDK_EXPORT, self.SDK_SOURCE, self.NVM_EXPORT, self.NVM_SOURCE,
+                 '[[ -n "$WANT_COMPLETION" ]] && . "$NVM_DIR/bash_completion"', ""]))
+            before = self.zshrc.read_text()
+            self.bootstrap()
+            self.assertEqual(self.zshrc.read_text(), before)
+
+    def test_partly_missing_sdkman_loader(self):
+        self.bootstrap()
+        nvm = [self.NVM_EXPORT, self.NVM_SOURCE, self.NVM_COMPLETION]
+        export, source, added = self.SDK_EXPORT, self.SDK_SOURCE, self.SDK_ADDED
+        for name, before, after in (("source", [export], [export, added]),
+                                    ("directory", [source], [export, source]),
+                                    ("directory not needed", [added], [added]),
+                                    ("directory after use", [source, export], [source, export, added])):
+            with self.subTest(name):
+                self.check_repair(nvm + before, nvm + after)
+
+    def test_repair_does_not_split_a_command(self):
+        self.bootstrap()
+        sdk = [self.SDK_EXPORT, self.SDK_SOURCE]
+        split = ['[[ -n "$HOME" ]] &&', '  source "$NVM_DIR/nvm.sh"']
+        self.check_repair(split + sdk, split + sdk + [self.NVM_EXPORT, self.NVM_ADDED, self.NVM_COMPLETION])
+
+    def test_wrong_directory_is_overridden(self):
+        self.bootstrap()
+        wrong = ['export NVM_DIR="$HOME/old-nvm"', self.NVM_SOURCE, self.SDK_EXPORT, self.SDK_SOURCE]
+        self.check_repair(wrong, wrong + [self.NVM_EXPORT, self.NVM_ADDED, self.NVM_COMPLETION])
+
+    def test_custom_loader_without_completion_is_left_alone(self):
+        self.bootstrap()
+        custom = ['nvm() { unfunction nvm; . ~/.nvm/nvm.sh; nvm "$@"; }', 'path=(~/.nvm/node/bin $path)',
+                  ". ~/.sdkman/bin/sdkman-init.sh"]
+        self.check_repair(custom, custom, completion=False)
+        # The installer's line in a function that runs later does not count either.
+        lazy = ["load_nvm() {", "  " + self.NVM_EXPORT, "  " + self.NVM_SOURCE, "}",
+                'nvm() { load_nvm; nvm "$@"; }'] + custom[1:]
+        self.check_repair(lazy, lazy, completion=False)
 
     def test_detection_needs_no_temporary_files(self):
         # Bash 3.2 falls back to the working directory, so use one outside the sandbox.
@@ -534,13 +712,13 @@ class Bootstrap(unittest.TestCase):
 
     def test_background_job_in_zshrc_does_not_block(self):
         # The job inherits the output of the new shell and outlives it.
-        self.zshrc.write_text("sleep 60 &\n")
+        self.zshrc.write_text("sleep 60 &\nexport NVM_DIR=/mine\n")
         start = time.monotonic()
         self.symlink()
         self.assertIn(self.source_line(), self.zshrc.read_text())
-        script = f'source "{self.repo}/scripts/install-helpers.sh"; missing_in_new_zsh nvm'
+        script = f'source "{self.repo}/scripts/install-helpers.sh"; missing_in_new_zsh nvm; value_in_new_zsh NVM_DIR'
         result = self.sandboxed("/bin/bash", "-c", script, PATH="/usr/bin:/bin")
-        self.assertEqual(result.stdout, "nvm\n")
+        self.assertEqual(result.stdout, "nvm\n/mine\n")
         self.assertLess(time.monotonic() - start, 30)
 
     def test_copy_of_a_read_only_zshrc_is_writable(self):

@@ -62,12 +62,17 @@ if [[ ! -f "$DOTFILES_DIR/Brewfile" ]]; then
   git clone "$DOTFILES_REPO" "$DOTFILES_DIR"
 fi
 
-# A downloaded bootstrap.sh can be newer than an existing checkout
-if [[ ! -f "$DOTFILES_DIR/scripts/install-helpers.sh" ]]; then
-  echo "✗ $DOTFILES_DIR is outdated. Run 'git -C \"$DOTFILES_DIR\" pull' and retry." >&2
+# A downloaded bootstrap.sh can differ from an existing checkout. Stop before
+# scripts that don't fit change anything.
+HELPERS_VERSION=""
+if [[ -f "$DOTFILES_DIR/scripts/install-helpers.sh" ]]; then
+  source "$DOTFILES_DIR/scripts/install-helpers.sh"
+fi
+if [[ "$HELPERS_VERSION" != 2 ]]; then
+  echo "✗ $DOTFILES_DIR and this bootstrap.sh are incompatible versions." >&2
+  echo "  Update the checkout with 'git -C \"$DOTFILES_DIR\" pull', or run its own bootstrap.sh." >&2
   exit 1
 fi
-source "$DOTFILES_DIR/scripts/install-helpers.sh"
 
 # ── 3. Homebrew ───────────────────────────────────────────────────────────────
 # Put an existing brew on PATH first: /opt/homebrew is not on the default PATH,
@@ -186,7 +191,7 @@ fi
 # ── 6. Sync config files ─────────────────────────────────────────────────────
 # Before Oh My Zsh, so --keep-zshrc keeps this ~/.zshrc instead of writing its
 # template (which symlink.sh would then load on top of the repo copy), and before
-# NVM/SDKMAN, so their installers append to the final local ~/.zshrc
+# NVM/SDKMAN, so their loaders are added to the final local ~/.zshrc
 echo "→ Syncing config files..."
 if ! bash "$DOTFILES_DIR/scripts/symlink.sh"; then
   record_failure "Config files: sync failed; the shell tools were not installed"
@@ -223,7 +228,9 @@ current_nvm_version() {
 install_node() {
   if [[ "$(current_nvm_version)" != "$NVM_VERSION" ]]; then
     echo "→ Installing NVM ${NVM_VERSION}..."
-    PROFILE="$HOME/.zshrc" run_installer "NVM" \
+    # Keep the installer away from ~/.zshrc: it can repeat lines or join one to an
+    # unfinished last line. ensure_loader adds what is missing.
+    PROFILE=/dev/null run_installer "NVM" \
       "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" bash || return 1
     if [[ "$(current_nvm_version)" != "$NVM_VERSION" ]]; then
       echo "✗ The NVM installer finished, but NVM $NVM_VERSION is not in $NVM_DIR." >&2
@@ -250,21 +257,21 @@ install_node || record_failure "Node.js: NVM, Node.js or its global tools could 
 bash "$DOTFILES_DIR/scripts/install-sdkman.sh" ||
   record_failure "SDKMAN: SDKMAN, Java, Maven or sbt could not be installed"
 
-# The installers add loaders to the local ~/.zshrc, but they don't run again
-# when only ~/.zshrc was lost. Keep loaders out of config/.zshrc.
+# Add the loaders to the local ~/.zshrc, after a new install or when lines are
+# lost. Keep them out of config/.zshrc.
 # shellcheck disable=SC2016
 if [[ -s "$NVM_DIR/nvm.sh" ]]; then
-  NVM_SOURCE_LINE='[ -s "$HOME/.nvm/nvm.sh" ] && \. "$HOME/.nvm/nvm.sh"'
-  ensure_loader "NVM" nvm "$NVM_SOURCE_LINE" 'export NVM_DIR="$HOME/.nvm"
-'"$NVM_SOURCE_LINE"'
-[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"' ||
+  if ! ensure_loader "NVM" nvm NVM_DIR "$NVM_DIR" '[ -s "$HOME/.nvm/nvm.sh" ] && \. "$HOME/.nvm/nvm.sh"' \
+    "^\\[ -s .*$NVM_COMPLETION_PATH"; then
     record_failure "NVM: could not load it from ~/.zshrc"
+  elif ! ensure_nvm_completion; then
+    record_failure "NVM: could not add its completion to ~/.zshrc"
+  fi
 fi
 # shellcheck disable=SC2016
 if [[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]]; then
-  SDKMAN_SOURCE_LINE='[[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"'
-  ensure_loader "SDKMAN" sdk "$SDKMAN_SOURCE_LINE" 'export SDKMAN_DIR="$HOME/.sdkman"
-'"$SDKMAN_SOURCE_LINE" ||
+  ensure_loader "SDKMAN" sdk SDKMAN_DIR "$HOME/.sdkman" \
+    '[[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"' ||
     record_failure "SDKMAN: could not load it from ~/.zshrc"
 fi
 

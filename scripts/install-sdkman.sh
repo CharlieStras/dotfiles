@@ -13,7 +13,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/install-helpers.sh"
 export SDKMAN_DIR="$HOME/.sdkman"
 if [[ ! -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]]; then
   echo "→ Installing SDKMAN..."
-  run_installer "SDKMAN" "https://get.sdkman.io" bash
+  # bootstrap.sh adds the loader to ~/.zshrc, so the installer must not
+  run_installer "SDKMAN" "https://get.sdkman.io?rcupdate=false" bash
   # The installer exits 0 when the archive it downloads is corrupt.
   if [[ ! -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]]; then
     echo "✗ The SDKMAN installer finished, but $SDKMAN_DIR/bin/sdkman-init.sh is missing." >&2
