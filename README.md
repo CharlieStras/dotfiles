@@ -116,8 +116,9 @@ status 0 after it opens Apple's installer, but it doesn't print that message.
 If the Brewfile, Rust, Neovim, Oh My Zsh, Node.js or SDKMAN step fails, the
 others still run. The script then lists the failed steps and missing Brewfile
 entries, and exits with a nonzero status. A Homebrew or config sync failure
-stops the run because later steps depend on it. Fix the reported cause and
-run `bash bootstrap.sh` again.
+stops the run because later steps depend on it. If the script is interrupted
+or stops unexpectedly, it still lists the failures so far. Fix the reported
+cause and run `bash bootstrap.sh` again.
 
 The Homebrew, Oh My Zsh, NVM and SDKMAN installers are saved to a temporary
 file before they run. Each download gets three attempts of up to 60 seconds.

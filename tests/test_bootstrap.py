@@ -60,6 +60,8 @@ esac
 
 BREW = r"""#!/bin/bash
 echo "brew $*" >> "$MOCK/calls"
+if [[ -e "$MOCK/brew$1-fails" ]]; then exit 7; fi
+if [[ -e "$MOCK/brew$1-empty" ]]; then exit 0; fi
 case "$1" in
   shellenv) echo "export PATH=\"$MOCK/homebrew/bin:\$PATH\"" ;;
   --prefix) echo "$MOCK/homebrew" ;;
@@ -199,7 +201,9 @@ class Bootstrap(unittest.TestCase):
         if succeeds:
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertIn(SUCCESS, result.stdout)
+            self.assertNotIn("Setup incomplete", result.stdout)
         else:
+            self.assertEqual(result.stdout.count("Failed steps:"), 1, result.stdout)
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertNotIn(SUCCESS, result.stdout)
             self.assertIn("then retry: bash", result.stdout)
@@ -257,6 +261,49 @@ class Bootstrap(unittest.TestCase):
         self.assertIn("Cask broken-app", output)
         self.assertIn("neovim.py install", self.calls)
         self.assert_shell_works()
+
+    def test_brew_prefix_failure_only_skips_rust(self):
+        for flag in ("brew--prefix-fails", "brew--prefix-empty"):
+            (self.mock / flag).touch()
+            with self.subTest(flag):
+                output = self.bootstrap(succeeds=False)
+                self.assertIn("Rust:", output.split("Failed steps:")[1])
+                self.assertIn("neovim.py install", self.calls)
+                self.assert_shell_works()
+            (self.mock / flag).unlink()
+
+    def test_every_failure_is_in_the_summary(self):
+        for flag in ("bundle-fails", "brew--prefix-fails", "neovim.py-fails", "node-fails"):
+            (self.mock / flag).touch()
+        self.mode("omz", "fail")
+        self.mode("sdkman", "noop")
+        summary = self.bootstrap(succeeds=False).split("Failed steps:")[1]
+        for label in ("Homebrew packages:", "Rust:", "Neovim:", "Oh My Zsh:", "Node.js:", "SDKMAN:"):
+            self.assertEqual(summary.count("• " + label), 1, summary)
+
+    def test_broken_brew_stops_with_a_summary(self):
+        (self.mock / "brewshellenv-fails").touch()
+        output = self.bootstrap(succeeds=False)
+        self.assertIn("'brew shellenv' failed", output.split("Failed steps:")[1])
+        self.assertEqual(self.calls, ["brew shellenv"])
+
+    def test_empty_shellenv_is_fine_if_brew_is_on_path(self):
+        # Real brew prints nothing if its directories are already on PATH.
+        (self.mock / "brewshellenv-empty").touch()
+        self.assertIn("'brew shellenv' failed", self.bootstrap(succeeds=False))
+        (self.mock / "bin/brew").symlink_to(self.brew)
+        self.bootstrap()
+
+    def test_unexpected_exit_keeps_recorded_failures(self):
+        (self.mock / "bundle-fails").touch()
+        script = self.repo / "bootstrap.sh"
+        original = script.read_text()
+        for command, status in (("false", 1), ("kill -TERM $$", 143), ("exit 0", 0)):
+            script.write_text(original.replace('echo "→ Syncing config files..."', command))
+            with self.subTest(command):
+                summary = self.bootstrap(succeeds=False).split("Failed steps:")[1]
+                self.assertIn("Homebrew packages:", summary)
+                self.assertIn(f"stopped before it finished (exit status {status})", summary)
 
     # Remote installers
 

@@ -25,6 +25,7 @@ record_failure() {
 }
 
 finish() {
+  trap - EXIT
   echo ""
   if (( ${#FAILURES[@]} == 0 )); then
     echo "✅ Setup complete! It's recommended to restart your terminal."
@@ -40,6 +41,12 @@ finish() {
   echo "Check the errors above and your network, then retry: bash \"$DOTFILES_DIR/bootstrap.sh\"" >&2
   echo "Finished steps are safe to repeat." >&2
   exit 1
+}
+
+# Report recorded failures even if `set -e` or a signal ends the script early
+unexpected_exit() {
+  record_failure "Setup stopped before it finished (exit status $1)"
+  finish
 }
 
 echo "⚡ Starting setup..."
@@ -77,28 +84,50 @@ fi
 # ── 3. Homebrew ───────────────────────────────────────────────────────────────
 # Put an existing brew on PATH first: /opt/homebrew is not on the default PATH,
 # so `command -v brew` alone would re-run the installer on Apple Silicon
+# Return 1 if brew is not installed, 2 if it is installed but does not work
 load_brew() {
-  local brew_bin
+  local brew_bin brew_env status=1
   for brew_bin in /opt/homebrew/bin/brew /usr/local/bin/brew; do
     if [[ -x "$brew_bin" ]]; then
-      eval "$("$brew_bin" shellenv)"
-      return 0
+      status=2
+      # Not `eval "$(...)"`, which hides a failure. The output may be empty if
+      # brew is already on PATH.
+      if brew_env="$("$brew_bin" shellenv)"; then
+        eval "$brew_env"
+        if command -v brew >/dev/null; then
+          return 0
+        fi
+      fi
     fi
   done
-  return 1
+  return "$status"
 }
 
-if ! load_brew; then
+trap 'unexpected_exit $?' EXIT
+# Bash 3.2 reports status 0 to the EXIT trap after a signal, so set it here
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+BREW_STATUS=0
+load_brew || BREW_STATUS=$?
+if [[ "$BREW_STATUS" == 1 ]]; then
   echo "→ Installing Homebrew..."
   # The remaining steps need Homebrew, so stop here if it is unavailable
   if ! run_installer "Homebrew" "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" /bin/bash; then
     record_failure "Homebrew: installation failed"
     finish
   fi
-  if ! load_brew; then
+  BREW_STATUS=0
+  load_brew || BREW_STATUS=$?
+  if [[ "$BREW_STATUS" == 1 ]]; then
     record_failure "Homebrew: the installer finished, but brew was not found"
     finish
   fi
+fi
+if [[ "$BREW_STATUS" != 0 ]]; then
+  record_failure "Homebrew: brew is installed, but 'brew shellenv' failed; run 'brew doctor'"
+  finish
 fi
 
 # Only macOS handles Apple Account credentials. Never ask for them here.
@@ -174,8 +203,11 @@ fi
 # ── 4. Rust ──────────────────────────────────────────────────────────────────
 # blink.cmp builds its fuzzy matcher with cargo. Homebrew's rustup is keg-only,
 # so config/.zshrc puts its bin (the cargo/rustc proxies) on PATH
-RUSTUP_BIN="$(brew --prefix)/opt/rustup/bin"
-if [[ -x "$RUSTUP_BIN/rustup" ]]; then
+BREW_PREFIX="$(brew --prefix)" || BREW_PREFIX=""
+RUSTUP_BIN="$BREW_PREFIX/opt/rustup/bin"
+if [[ ! -d "$BREW_PREFIX" ]]; then
+  record_failure "Rust: skipped because 'brew --prefix' did not return the Homebrew directory"
+elif [[ -x "$RUSTUP_BIN/rustup" ]]; then
   export PATH="$PATH:$RUSTUP_BIN"
   if ! rustup show active-toolchain &>/dev/null; then
     echo "→ Installing the stable Rust toolchain..."
