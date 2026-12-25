@@ -179,6 +179,45 @@ They run a copy of the repo with a temporary home directory and mock commands.
 A macOS sandbox blocks network access, the real Homebrew and writes outside
 the temporary directory. They need Homebrew's Bash from the Brewfile.
 
+## Test on a fresh macOS VM
+
+On an Apple Silicon Mac with Tart and a stopped local `macos-base` template, run
+
+```bash
+bash scripts/test-bootstrap.sh
+```
+
+The template needs a dedicated `tester` account with automatic login, the
+Tart Guest Agent running as that user, Xcode Command Line Tools, and an empty
+`/opt/homebrew` writable by `tester`. Leave Homebrew and dotfiles uninstalled.
+Anyone who can start the template or a clone can access that account. Keep
+personal credentials out of the template.
+
+The test boots a disposable headless clone. It copies the working versions of
+`bootstrap.sh`, `Brewfile`, `config/`, `scripts/` and `tests/`, including new
+non-ignored files. The host checkout and home directory are never mounted.
+It runs `/bin/bash bootstrap.sh` with `NONINTERACTIVE=1` and `HOMEBREW_NO_SUDO=1`.
+The non-interactive run skips App Store sign-in and optional macOS preferences.
+It exercises the local checkout path, so the initial Git clone, CLT installer
+and first interactive Neovim plugin download are outside this test.
+
+The test runs the bootstrap three times in the same clone:
+
+1. `first` installs everything on the clean system.
+2. `repeat` runs it again. Local config, backups and active tool versions must
+   stay the same, including a custom line added to `~/.zshrc`.
+3. `restored` runs it after deleting the guest's `~/.zshrc`. The loaders must
+   return without changing the installed toolchain.
+
+After each run, a fresh interactive login Zsh checks the Brewfile, Rust,
+Neovim nightly, config links, shell loaders, Node.js tools and SDKMAN defaults.
+A failed run, check or comparison returns a nonzero status. Each bootstrap run
+has a one-hour limit and each verification has a five-minute limit. The script
+prints the clone name and temporary host log directory (`tart.log`,
+`result.log`, and `bootstrap-*.log`, `verify-*.log`, `state-*.log`). It deletes the clone
+on success and stops it for inspection on failure. Use `tart run <name>` to
+inspect a retained clone and `tart delete <name>` when finished with it.
+
 ## Repository Layout
 
 ```
@@ -186,8 +225,9 @@ dotfiles/
 ├── bootstrap.sh            # Entry point — run this first
 ├── Brewfile                # Homebrew packages, casks, and Mac App Store apps
 ├── config/                 # Files linked into $HOME (.zshrc, .gitconfig, .config/nvim, .config/tmux, .config/git/ignore)
-├── tests/                  # Offline tests
+├── tests/                  # Offline tests and guest environment checks
 └── scripts/
+    ├── test-bootstrap.sh   # Run the working tree in a disposable Tart clone
     ├── neovim.py           # Nightly install, checks, upgrade and rollback
     ├── neovim-plugins.lua  # Headless lazy.nvim operations and startup checks
     ├── install-node-tools.sh # Installs global TypeScript/Neovim tooling via npm
