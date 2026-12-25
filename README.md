@@ -25,8 +25,12 @@ Personal macOS setup — bootstraps a fresh machine with Homebrew packages, shel
 Run directly via `curl` on a fresh machine:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh)"
+curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh -o /tmp/dotfiles-bootstrap.sh &&
+  bash /tmp/dotfiles-bootstrap.sh
 ```
+
+Download the script before running it. With `bash -c "$(curl ...)"`, a failed
+download runs an empty script and exits with status 0.
 
 Or clone first and run locally:
 
@@ -36,10 +40,12 @@ cd ~/dotfiles
 bash bootstrap.sh
 ```
 
-After the script finishes, restart your terminal for all changes to take effect.
+After the script prints `Setup complete!`, restart your terminal for all changes
+to take effect. If a step fails, see [Failures and retries](#failures-and-retries).
 
 Re-running the `curl` command is safe: it reuses an existing `~/dotfiles`
-checkout instead of cloning again (it does not `git pull`; update it yourself).
+checkout instead of cloning again. It does not `git pull`, and it stops if the
+checkout is too old for the downloaded script.
 
 The repo is cloned over HTTPS because a fresh machine has no SSH key yet. Once
 your key is added to GitHub, switch the remote so you can push:
@@ -64,7 +70,8 @@ offers three choices:
    Enter at the menu, run without a terminal, or the App Store cannot open.
 
 `brew bundle` installs `mas` when needed. macOS may ask you to approve a
-download. If an App Store download fails, the remaining setup continues.
+download. If an App Store download fails, the remaining setup continues and the
+script exits with a nonzero status. Skipping App Store apps is not a failure.
 Run `bash bootstrap.sh` again from the repo to retry skipped or failed apps.
 
 The script checks installed IDs with `mas list` when available and also
@@ -92,9 +99,29 @@ directly bypasses the menu and requires you to sign in first for store apps.
    `sdk current java` and `java -version`.
 
    The NVM and SDKMAN installers append their loaders to the local `~/.zshrc`,
-   which is why config sync runs before them. The script warns if either
-   loader is missing afterwards.
+   which is why config sync runs before them. The script then opens a new Zsh
+   to test `nvm` and `sdk` separately, and appends a loader only if its command
+   is missing. The rest of `~/.zshrc` stays as it is.
 10. Prompts before applying **macOS system preferences** via `scripts/macos-defaults.sh`.
+11. Checks that a new Zsh finds `nvm`, `node`, `sdk`, `java`, `mvn` and `sbt`, then prints the result.
+
+### Failures and retries
+
+The script exits with status 0 and prints `Setup complete!` only when every
+required step succeeds. Skipping App Store apps or macOS preferences is fine.
+On a fresh Mac without the Command Line Tools, the first run also exits with
+status 0 after it opens Apple's installer, but it doesn't print that message.
+
+If the Brewfile, Rust, Neovim, Oh My Zsh, Node.js or SDKMAN step fails, the
+others still run. The script then lists the failed steps and missing Brewfile
+entries, and exits with a nonzero status. A Homebrew or config sync failure
+stops the run because later steps depend on it. Fix the reported cause and
+run `bash bootstrap.sh` again.
+
+The Homebrew, Oh My Zsh, NVM and SDKMAN installers are saved to a temporary
+file before they run. Each download gets three attempts of up to 60 seconds.
+Empty responses, partial downloads and web pages are never executed. After an
+installer succeeds, the script checks that the expected files exist.
 
 ## Neovim updates and rollback
 
@@ -141,6 +168,17 @@ worked before an upgrade, the candidate must load it before activation.
 Run the offline snapshot tests on macOS with
 `/usr/bin/python3 -B tests/test_neovim.py`.
 
+## Offline bootstrap tests
+
+```bash
+/usr/bin/python3 -B tests/test_bootstrap.py
+```
+
+These tests simulate failed downloads, failed installers and missing loaders.
+They run a copy of the repo with a temporary home directory and mock commands.
+A macOS sandbox blocks network access, the real Homebrew and writes outside
+the temporary directory. They need Homebrew's Bash from the Brewfile.
+
 ## Repository Layout
 
 ```
@@ -148,10 +186,12 @@ dotfiles/
 ├── bootstrap.sh            # Entry point — run this first
 ├── Brewfile                # Homebrew packages, casks, and Mac App Store apps
 ├── config/                 # Files linked into $HOME (.zshrc, .gitconfig, .config/nvim, .config/tmux, .config/git/ignore)
+├── tests/                  # Offline tests
 └── scripts/
     ├── neovim.py           # Nightly install, checks, upgrade and rollback
     ├── neovim-plugins.lua  # Headless lazy.nvim operations and startup checks
     ├── install-node-tools.sh # Installs global TypeScript/Neovim tooling via npm
+    ├── install-helpers.sh  # Installer downloads and ~/.zshrc loader repair
     ├── install-sdkman.sh   # Sets up SDKMAN, Java, Maven and sbt with Bash 4+
     ├── symlink.sh          # Links files from config/ into $HOME, backing up existing ones
     └── macos-defaults.sh   # macOS `defaults write` tweaks (Dock, etc.)
@@ -207,16 +247,16 @@ Keep machine-specific settings and secrets out of the repo:
   `~/.zshrc.local`, which `config/.zshrc` sources last if it exists. Installers
   that append to `~/.zshrc` now write to that local file, not into the repo.
   This includes the NVM and SDKMAN loaders: `config/.zshrc` does not load
-  them, so if `~/.zshrc` is ever regenerated, re-add them (the bootstrap
-  prints a warning when they are missing):
+  them. If `~/.zshrc` is deleted or regenerated, run `bash bootstrap.sh` to
+  restore them without reinstalling either tool. It appends these lines:
 
   ```zsh
   export NVM_DIR="$HOME/.nvm"
-  [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+  [ -s "$HOME/.nvm/nvm.sh" ] && \. "$HOME/.nvm/nvm.sh"
   [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
 
   export SDKMAN_DIR="$HOME/.sdkman"
-  [[ -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]] && source "$SDKMAN_DIR/bin/sdkman-init.sh"
+  [[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"
   ```
 - **Git**: put them in `~/.gitconfig` itself (e.g. a work `user.email` or a
   managed `core.hooksPath`). That file only `[include]`s `config/.gitconfig`,
@@ -238,11 +278,12 @@ bash scripts/macos-defaults.sh
 The bootstrap script is safe to re-run — it will:
 
 - Skip Xcode CLT / Homebrew / Oh My Zsh if already installed, and skip `rustup default stable` once a Rust toolchain is active.
-- Let `brew bundle` reconcile any new entries in the `Brewfile`. If some entries fail (e.g. a cask download), the remaining steps still run and the script reminds you at the end to check with `brew bundle check --verbose`.
+- Let `brew bundle` reconcile any new entries in the `Brewfile`. If some entries fail (e.g. a cask download), the remaining steps still run, and the script lists the missing entries and exits with a nonzero status.
 - Keep the managed Neovim version on re-runs. Use `nvim-update` to upgrade.
 - Keep NVM at the pinned version, update the `default` alias to the latest LTS Node.js, and update global Node.js editor tools.
 - Keep existing SDKMAN defaults for Java, Maven, and sbt. Install only missing defaults and leave other installed versions in place. If an older JDK prevents sbt from starting, use `sdk list java` to find the recommended identifier, then run `sdk install java` and `sdk default java <identifier>`.
 - Skip symlinks that already point to the correct target, and leave `~/.zshrc` / `~/.gitconfig` alone if they already load the repo copies.
+- Restore a missing NVM or SDKMAN loader in `~/.zshrc`. Working loaders are not added again.
 
 ## License
 

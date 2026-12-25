@@ -8,10 +8,17 @@ if (( BASH_VERSINFO[0] < 4 )); then
   exit 1
 fi
 
+source "$(dirname "${BASH_SOURCE[0]}")/install-helpers.sh"
+
 export SDKMAN_DIR="$HOME/.sdkman"
 if [[ ! -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]]; then
   echo "→ Installing SDKMAN..."
-  curl -fsSL "https://get.sdkman.io" | bash
+  run_installer "SDKMAN" "https://get.sdkman.io" bash
+  # The installer exits 0 when the archive it downloads is corrupt.
+  if [[ ! -s "$SDKMAN_DIR/bin/sdkman-init.sh" ]]; then
+    echo "✗ The SDKMAN installer finished, but $SDKMAN_DIR/bin/sdkman-init.sh is missing." >&2
+    exit 1
+  fi
 fi
 
 source "$SDKMAN_DIR/bin/sdkman-init.sh"
@@ -22,7 +29,10 @@ sdkman_auto_answer=true
 for candidate in java maven sbt; do
   if [[ ! -d "$SDKMAN_CANDIDATES_DIR/$candidate/current" ]]; then
     echo "→ Installing SDKMAN's default $candidate..."
-    sdk install "$candidate"
+    if ! sdk install "$candidate"; then
+      echo "✗ 'sdk install $candidate' failed." >&2
+      exit 1
+    fi
     if [[ ! -d "$SDKMAN_CANDIDATES_DIR/$candidate/current" ]]; then
       echo "✗ No active $candidate. Set a default with 'sdk default $candidate <version>' and retry." >&2
       exit 1

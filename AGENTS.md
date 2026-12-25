@@ -15,7 +15,8 @@ and `git config --global` writes (work email, managed `core.hooksPath`, ...)
 never land in the repo.
 
 NVM and SDKMAN loaders are written to the local `~/.zshrc` by their own
-installers, not kept in `config/.zshrc`. Keep config sync **before** the
+installers, not kept in `config/.zshrc`. `bootstrap.sh` restores a loader when
+a new Zsh lacks `nvm` or `sdk`. Keep config sync **before** the
 Oh My Zsh and NVM/SDKMAN steps in `bootstrap.sh`: otherwise Oh My Zsh writes
 its template `~/.zshrc` and the NVM/SDKMAN loaders land in a file that
 `symlink.sh` then moves to `*.bak`.
@@ -29,6 +30,7 @@ dotfiles/
 ├── scripts/
 │   ├── symlink.sh          # Links config/ into $HOME, *.bak on conflict;
 │   │                       #   writes ~/.zshrc, ~/.gitconfig that load the repo
+│   ├── install-helpers.sh  # Installer downloads, ~/.zshrc loader repair
 │   ├── neovim.py           # Install, check, update and roll back Neovim
 │   ├── neovim-plugins.lua  # Headless lazy.nvim operations
 │   └── macos-defaults.sh   # macOS `defaults write` tweaks

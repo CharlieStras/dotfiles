@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # scripts/symlink.sh - Symlink files and directories under config/ into $HOME
 
+set -eo pipefail
+
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_DIR="$DOTFILES_DIR/config"
 

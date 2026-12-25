@@ -1,18 +1,46 @@
 #!/usr/bin/env bash
 # bootstrap.sh - Entry point for setting up a new machine
-# Usage: bash -c "$(curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh)"
+# Usage: curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh -o /tmp/dotfiles-bootstrap.sh && bash /tmp/dotfiles-bootstrap.sh
 # Or after cloning: cd dotfiles && bash bootstrap.sh
 
 set -eo pipefail
 
 DOTFILES_REPO="https://github.com/CharlieStras/dotfiles.git"
 
-# BASH_SOURCE is empty under `bash -c "$(curl ...)"`; fall back to ~/dotfiles
+# A downloaded copy has no Brewfile next to it; fall back to ~/dotfiles
 if [[ -n "${BASH_SOURCE[0]:-}" && -f "$(dirname "${BASH_SOURCE[0]}")/Brewfile" ]]; then
   DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 else
   DOTFILES_DIR="$HOME/dotfiles"
 fi
+
+# Independent steps record a failure and let the rest continue. The exit status
+# and the success message depend on this list.
+FAILURES=()
+BREW_BUNDLE_FAILED=0
+
+record_failure() {
+  FAILURES+=("$1")
+  echo "✗ $1" >&2
+}
+
+finish() {
+  echo ""
+  if (( ${#FAILURES[@]} == 0 )); then
+    echo "✅ Setup complete! It's recommended to restart your terminal."
+    exit 0
+  fi
+  echo "✗ Setup incomplete. Failed steps:" >&2
+  printf '  • %s\n' "${FAILURES[@]}" >&2
+  if [[ "$BREW_BUNDLE_FAILED" == 1 ]]; then
+    echo "Brewfile entries still missing:" >&2
+    HOMEBREW_BUNDLE_MAS_SKIP="$MAS_SKIP" HOMEBREW_NO_AUTO_UPDATE=1 \
+      brew bundle check --verbose --no-upgrade --file="$DOTFILES_DIR/Brewfile" >&2 || true
+  fi
+  echo "Check the errors above and your network, then retry: bash \"$DOTFILES_DIR/bootstrap.sh\"" >&2
+  echo "Finished steps are safe to repeat." >&2
+  exit 1
+}
 
 echo "⚡ Starting setup..."
 
@@ -34,6 +62,13 @@ if [[ ! -f "$DOTFILES_DIR/Brewfile" ]]; then
   git clone "$DOTFILES_REPO" "$DOTFILES_DIR"
 fi
 
+# A downloaded bootstrap.sh can be newer than an existing checkout
+if [[ ! -f "$DOTFILES_DIR/scripts/install-helpers.sh" ]]; then
+  echo "✗ $DOTFILES_DIR is outdated. Run 'git -C \"$DOTFILES_DIR\" pull' and retry." >&2
+  exit 1
+fi
+source "$DOTFILES_DIR/scripts/install-helpers.sh"
+
 # ── 3. Homebrew ───────────────────────────────────────────────────────────────
 # Put an existing brew on PATH first: /opt/homebrew is not on the default PATH,
 # so `command -v brew` alone would re-run the installer on Apple Silicon
@@ -50,8 +85,15 @@ load_brew() {
 
 if ! load_brew; then
   echo "→ Installing Homebrew..."
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  load_brew || { echo "✗ Homebrew installed but brew was not found."; exit 1; }
+  # The remaining steps need Homebrew, so stop here if it is unavailable
+  if ! run_installer "Homebrew" "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" /bin/bash; then
+    record_failure "Homebrew: installation failed"
+    finish
+  fi
+  if ! load_brew; then
+    record_failure "Homebrew: the installer finished, but brew was not found"
+    finish
+  fi
 fi
 
 # Only macOS handles Apple Account credentials. Never ask for them here.
@@ -119,10 +161,9 @@ prepare_app_store
 echo "→ Installing packages from Brewfile..."
 # brew bundle tries every entry and only then exits non-zero; most later steps
 # don't depend on every package, so report failures at the end instead of aborting
-BREW_BUNDLE_FAILED=0
 if ! HOMEBREW_BUNDLE_MAS_SKIP="$MAS_SKIP" brew bundle --file="$DOTFILES_DIR/Brewfile"; then
   BREW_BUNDLE_FAILED=1
-  echo "⚠ Some Brewfile entries failed; continuing. Re-run \`brew bundle\` later."
+  record_failure "Homebrew packages: brew bundle could not install every Brewfile entry"
 fi
 
 # ── 4. Rust ──────────────────────────────────────────────────────────────────
@@ -133,79 +174,113 @@ if [[ -x "$RUSTUP_BIN/rustup" ]]; then
   export PATH="$PATH:$RUSTUP_BIN"
   if ! rustup show active-toolchain &>/dev/null; then
     echo "→ Installing the stable Rust toolchain..."
-    rustup default stable
+    rustup default stable || record_failure "Rust: could not install the stable toolchain"
   fi
 else
   echo "⚠ rustup not found; blink.cmp falls back to its Lua fuzzy matcher."
 fi
 
 # ── 5. Install the official Neovim nightly and maintenance commands ──────────
-"$DOTFILES_DIR/scripts/neovim.py" install
+"$DOTFILES_DIR/scripts/neovim.py" install || record_failure "Neovim: nightly installation failed"
 
 # ── 6. Sync config files ─────────────────────────────────────────────────────
 # Before Oh My Zsh, so --keep-zshrc keeps this ~/.zshrc instead of writing its
 # template (which symlink.sh would then move to ~/.zshrc.bak), and before
 # NVM/SDKMAN, so their installers append to the final local ~/.zshrc
 echo "→ Syncing config files..."
-bash "$DOTFILES_DIR/scripts/symlink.sh"
+if ! bash "$DOTFILES_DIR/scripts/symlink.sh"; then
+  record_failure "Config files: sync failed; the shell tools were not installed"
+  finish
+fi
 
 # ── 7. Oh My Zsh ─────────────────────────────────────────────────────────────
 # --keep-zshrc: keep the ~/.zshrc written by symlink.sh in the previous step
-if [[ ! -d "$HOME/.oh-my-zsh" ]]; then
+OMZ_DIR="$HOME/.oh-my-zsh"
+if [[ ! -s "$OMZ_DIR/oh-my-zsh.sh" ]]; then
   echo "→ Installing Oh My Zsh..."
-  sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended --keep-zshrc
+  if [[ -e "$OMZ_DIR" ]]; then
+    # The installer refuses to replace an existing directory
+    record_failure "Oh My Zsh: $OMZ_DIR is incomplete; move it away before retrying"
+  elif ! run_installer "Oh My Zsh" "https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh" \
+    sh --unattended --keep-zshrc; then
+    record_failure "Oh My Zsh: installation failed"
+  elif [[ ! -s "$OMZ_DIR/oh-my-zsh.sh" ]]; then
+    record_failure "Oh My Zsh: the installer finished, but $OMZ_DIR/oh-my-zsh.sh is missing"
+  fi
 fi
 
 # ── 8. NVM + Node.js ─────────────────────────────────────────────────────────
 NVM_VERSION="v0.40.4"
 export NVM_DIR="$HOME/.nvm"
 
-CURRENT_NVM_VERSION=""
-if [[ -s "$NVM_DIR/nvm.sh" ]]; then
+current_nvm_version() {
+  [[ -s "$NVM_DIR/nvm.sh" ]] || return 0
   source "$NVM_DIR/nvm.sh"
-  CURRENT_NVM_VERSION="v$(nvm --version)"
-fi
+  echo "v$(nvm --version)"
+}
 
-# The installer appends its loader to ~/.zshrc unless one is already there
-if [[ "$CURRENT_NVM_VERSION" != "$NVM_VERSION" ]]; then
-  echo "→ Installing NVM ${NVM_VERSION}..."
-  PROFILE="$HOME/.zshrc" NVM_DIR="$NVM_DIR" bash -c \
-    "$(curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh")"
+# Called in a condition, where `set -e` is off: return every failure explicitly
+install_node() {
+  if [[ "$(current_nvm_version)" != "$NVM_VERSION" ]]; then
+    echo "→ Installing NVM ${NVM_VERSION}..."
+    PROFILE="$HOME/.zshrc" run_installer "NVM" \
+      "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh" bash || return 1
+    if [[ "$(current_nvm_version)" != "$NVM_VERSION" ]]; then
+      echo "✗ The NVM installer finished, but NVM $NVM_VERSION is not in $NVM_DIR." >&2
+      return 1
+    fi
+  fi
   source "$NVM_DIR/nvm.sh"
-fi
 
-echo "→ Installing the latest LTS Node.js..."
-nvm install --lts
-nvm alias default "lts/*"
-nvm use default
-echo "→ Node.js $(node --version) installed via NVM."
+  echo "→ Installing the latest LTS Node.js..."
+  nvm install --lts || return 1
+  nvm alias default "lts/*" || return 1
+  nvm use default || return 1
+  echo "→ Node.js $(node --version) installed via NVM."
 
-echo "→ Installing Node.js tools..."
-bash "$DOTFILES_DIR/scripts/install-node-tools.sh"
+  echo "→ Installing Node.js tools..."
+  bash "$DOTFILES_DIR/scripts/install-node-tools.sh"
+}
+
+install_node || record_failure "Node.js: NVM, Node.js or its global tools could not be installed"
 
 # ── 9. SDKMAN + Java + Maven + Sbt ───────────────────────────────────────────
 # A bootstrap started by /bin/bash still runs under Bash 3.2. Start a fresh
 # Bash from PATH for both the installer and SDKMAN's shell functions.
-bash "$DOTFILES_DIR/scripts/install-sdkman.sh"
+bash "$DOTFILES_DIR/scripts/install-sdkman.sh" ||
+  record_failure "SDKMAN: SDKMAN, Java, Maven or sbt could not be installed"
 
-# Loaders live in the local ~/.zshrc, not in config/.zshrc; warn if one is missing
-for loader in "/nvm.sh:NVM" "sdkman-init.sh:SDKMAN"; do
-  if ! grep -Fq "${loader%%:*}" "$HOME/.zshrc"; then
-    echo "⚠ ~/.zshrc does not load ${loader##*:}; add its loader snippet manually."
-  fi
-done
+# The installers add loaders to the local ~/.zshrc, but they don't run again
+# when only ~/.zshrc was lost. Keep loaders out of config/.zshrc.
+# shellcheck disable=SC2016
+if [[ -s "$NVM_DIR/nvm.sh" ]]; then
+  NVM_SOURCE_LINE='[ -s "$HOME/.nvm/nvm.sh" ] && \. "$HOME/.nvm/nvm.sh"'
+  ensure_loader "NVM" nvm "$NVM_SOURCE_LINE" 'export NVM_DIR="$HOME/.nvm"
+'"$NVM_SOURCE_LINE"'
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"' ||
+    record_failure "NVM: could not load it from ~/.zshrc"
+fi
+# shellcheck disable=SC2016
+if [[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]]; then
+  SDKMAN_SOURCE_LINE='[[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"'
+  ensure_loader "SDKMAN" sdk "$SDKMAN_SOURCE_LINE" 'export SDKMAN_DIR="$HOME/.sdkman"
+'"$SDKMAN_SOURCE_LINE" ||
+    record_failure "SDKMAN: could not load it from ~/.zshrc"
+fi
 
 # ── 10. macOS system preferences ─────────────────────────────────────────────
 read -p "Apply macOS system preferences? (y/N) " -n 1 -r || REPLY=n
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
-  bash "$DOTFILES_DIR/scripts/macos-defaults.sh"
+  bash "$DOTFILES_DIR/scripts/macos-defaults.sh" || record_failure "macOS preferences: could not apply them"
 fi
 
-if [[ "$BREW_BUNDLE_FAILED" == 1 ]]; then
-  echo "⚠ brew bundle reported failures; run \`brew bundle check --verbose --file=$DOTFILES_DIR/Brewfile\` to see what is missing."
+# With no failure so far, confirm that a new terminal finds the toolchain
+if (( ${#FAILURES[@]} == 0 )); then
+  MISSING_COMMANDS="$(missing_in_new_zsh nvm node sdk java mvn sbt)"
+  if [[ -n "$MISSING_COMMANDS" ]]; then
+    record_failure "Shell: a new Zsh cannot find ${MISSING_COMMANDS//$'\n'/, }"
+  fi
 fi
 
-echo ""
-echo "✅ Setup complete! It's recommended to restart your terminal."
-
+finish
