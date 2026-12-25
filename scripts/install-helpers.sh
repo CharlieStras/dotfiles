@@ -10,12 +10,14 @@
 HELPERS_VERSION=2
 
 # Fetch an installer to a file. Retry here because `curl --retry` ignores some
-# transient failures, such as an HTTP/2 503 reported as exit status 56.
+# transient failures, such as an HTTP/2 503 reported as exit status 56. GitHub
+# can answer 503 for 20 seconds or more, so wait 4, 8, 16 and 32 seconds.
 download_script() {
   local label="$1" url="$2" file="$3" attempt reason
-  for attempt in 1 2 3; do
+  for attempt in 1 2 3 4 5; do
     if (( attempt > 1 )); then
-      sleep $(( attempt * 2 ))
+      echo "  Retrying in $(( 1 << attempt )) seconds..." >&2
+      sleep $(( 1 << attempt ))
     fi
     if curl -fsSL --connect-timeout 10 --max-time 60 -o "$file" "$url"; then
       if [[ ! -s "$file" ]]; then
@@ -28,7 +30,7 @@ download_script() {
     else
       reason="curl exit status $?"
     fi
-    echo "⚠ $label installer download failed (attempt $attempt/3): $reason" >&2
+    echo "⚠ $label installer download failed (attempt $attempt/5): $reason" >&2
   done
   echo "✗ Could not download the $label installer from $url" >&2
   return 1

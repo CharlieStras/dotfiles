@@ -134,9 +134,22 @@ or stops unexpectedly, it still lists the failures so far. Fix the reported
 cause and run `bash bootstrap.sh` again.
 
 The Homebrew, Oh My Zsh, NVM and SDKMAN installers are saved to a temporary
-file before they run. Each download gets three attempts of up to 60 seconds.
-Empty responses, partial downloads and web pages are never executed. After an
-installer succeeds, the script checks that the expected files exist.
+file before they run. Each download gets five attempts of up to 60 seconds,
+with waits of 4, 8, 16 and 32 seconds in between. Empty responses, partial
+downloads and web pages are never executed. After an installer succeeds, the
+script checks that the expected files exist.
+
+If downloads from GitHub keep failing, for example with HTTP 503, wait and run
+the script again. If you have a proxy, set it first in the same terminal. curl,
+Git, Homebrew, npm and rustup all read these variables:
+
+```bash
+export http_proxy=http://<host>:<port> https_proxy=http://<host>:<port>
+```
+
+On a new Mac, proxy apps from the `Brewfile` are not installed yet. Use a proxy
+on another device or a phone hotspot, or install the proxy app by hand first.
+Keep the proxy address out of this repo.
 
 ## Neovim updates and rollback
 

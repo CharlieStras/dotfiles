@@ -21,7 +21,8 @@ MODERN_BASH = next((p for p in ("/opt/homebrew/bin/bash", "/usr/local/bin/bash")
 BREW_PATHS = "/opt/homebrew/bin/brew /usr/local/bin/brew"
 SUCCESS = "Setup complete!"
 
-# curl reads $MOCK/<name>.mode: fail, empty, html, partial, flaky or noop.
+# curl reads $MOCK/<name>.mode: fail, empty, html, partial, noop,
+# or flaky<N> to fail the first N times.
 CURL = r"""#!/bin/bash
 out= url=
 while (( $# )); do
@@ -48,8 +49,8 @@ case "$mode" in
   empty) exit 0 ;;
   html) echo "<html>Sign in to this network</html>" ;;
   partial) printf '#!/bin/bash\ntouch "$MOCK/partial-ran"\n'; exit 18 ;;
-  flaky)
-    if [[ ! -e "$MOCK/$name.tried" ]]; then touch "$MOCK/$name.tried"; exit 56; fi
+  flaky*)
+    if (( $(grep -cx "curl $name" "$MOCK/calls") <= ${mode#flaky} )); then exit 56; fi
     cat "$MOCK/$name.sh" ;;
   noop) printf '#!/bin/bash\nexit 0\n' ;;
   # get.sdkman.io leaves the profile edits out of the script on request.
@@ -165,8 +166,8 @@ class Bootstrap(unittest.TestCase):
                                                       f'[[ ! -e "$MOCK/{name}-fails" ]]\n')
         self.script(self.brew, BREW)
         self.script(self.mock / "bin/curl", CURL)
-        for name in ("xcode-select", "sleep"):
-            self.script(self.mock / "bin" / name, "#!/bin/bash\n")
+        self.script(self.mock / "bin/xcode-select", "#!/bin/bash\n")
+        self.script(self.mock / "bin/sleep", '#!/bin/bash\necho "sleep $*" >> "$MOCK/calls"\n')
         (self.mock / "bin/bash").symlink_to(MODERN_BASH)
         for name, text in (("omz", OMZ), ("nvm", NVM), ("sdkman", SDKMAN)):
             (self.mock / f"{name}.sh").write_text(text)
@@ -356,7 +357,7 @@ class Bootstrap(unittest.TestCase):
             self.mode(name, "fail")
         output = self.bootstrap(succeeds=False)
         for name in ("omz", "nvm", "sdkman"):
-            self.assertEqual(self.calls.count(f"curl {name}"), 3)
+            self.assertEqual(self.calls.count(f"curl {name}"), 5)
         for label in ("Oh My Zsh", "NVM", "SDKMAN"):
             self.assertIn(f"Could not download the {label} installer", output)
         summary = output.split("Failed steps:")[1]
@@ -370,15 +371,17 @@ class Bootstrap(unittest.TestCase):
                 self.mode(name, mode)
             with self.subTest(mode):
                 output = self.bootstrap(succeeds=False)
-                self.assertEqual(output.count(reason), 9, output)
+                self.assertEqual(output.count(reason), 15, output)
                 self.assertFalse((self.mock / "partial-ran").exists())
                 self.assertFalse((self.home / ".oh-my-zsh").exists())
 
     def test_transient_download_failure_is_retried(self):
-        for name in ("omz", "nvm", "sdkman"):
-            self.mode(name, "flaky")
+        for name, failures in (("omz", 1), ("nvm", 4), ("sdkman", 0)):
+            self.mode(name, f"flaky{failures}")
         self.bootstrap()
-        self.assertEqual(self.calls.count("curl omz"), 2)
+        downloads = [call for call in self.calls if call.startswith(("curl", "sleep"))]
+        self.assertEqual(downloads, ["curl omz", "sleep 4", "curl omz", "curl nvm", "sleep 4", "curl nvm", "sleep 8",
+                                     "curl nvm", "sleep 16", "curl nvm", "sleep 32", "curl nvm", "curl sdkman"])
         self.assert_shell_works()
 
     def test_installer_failure_is_not_a_download_failure(self):
