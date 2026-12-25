@@ -1,22 +1,9 @@
 #!/usr/bin/env bash
 # bootstrap.sh - Entry point for setting up a new machine
 # Usage after cloning: cd dotfiles && bash bootstrap.sh
-# Or paste this block, also in README.md, into Zsh or Bash:
+# Or paste this line, also in README.md, into Zsh or Bash:
 #
-#   (
-#     set -e
-#     dir="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles.XXXXXX")"
-#     trap 'rm -rf "$dir"' EXIT
-#     trap 'exit 129' HUP
-#     trap 'exit 130' INT
-#     trap 'exit 143' TERM
-#     curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh -o "$dir/bootstrap.sh"
-#     if [[ "$(head -n 1 "$dir/bootstrap.sh")" != '#!'*bash ]]; then
-#       echo "The download is empty or not a Bash script. Nothing was run." >&2
-#       exit 1
-#     fi
-#     bash "$dir/bootstrap.sh"
-#   )
+#   script="$(curl -fsSL https://raw.githubusercontent.com/CharlieStras/dotfiles/main/bootstrap.sh)" && bash -c "$script"
 
 set -eo pipefail
 
