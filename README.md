@@ -216,6 +216,17 @@ On an Apple Silicon Mac with Tart and a stopped local `macos-base` template, run
 bash scripts/test-bootstrap.sh
 ```
 
+If the VM cannot reach GitHub reliably, use a proxy that runs on this Mac:
+
+```bash
+DOTFILES_TEST_PROXY=http://127.0.0.1:7897 bash scripts/test-bootstrap.sh
+```
+
+The proxy may listen on `127.0.0.1` only. During the test, `scripts/test-proxy.py`
+forwards it on the VM's network to this one VM, and stops when the test ends.
+The template and the proxy's own settings don't change. Without the variable,
+the VM connects directly.
+
 The template needs a dedicated `tester` account with automatic login, the
 Tart Guest Agent running as that user, Xcode Command Line Tools, and an empty
 `/opt/homebrew` writable by `tester`. Leave Homebrew and dotfiles uninstalled.
@@ -230,13 +241,17 @@ The non-interactive run skips App Store sign-in and optional macOS preferences.
 It exercises the local checkout path, so the initial Git clone, CLT installer
 and first interactive Neovim plugin download are outside this test.
 
-The test runs the bootstrap three times in the same clone:
+The test runs the bootstrap five times in the same clone:
 
 1. `first` installs everything on the clean system.
 2. `repeat` runs it again. Local config, backups and active tool versions must
    stay the same, including a custom line added to `~/.zshrc`.
 3. `restored` runs it after deleting the guest's `~/.zshrc`. The loaders must
    return without changing the installed toolchain.
+4. `partial` starts from custom config files without repo references, a partly
+   missing NVM loader and an old `~/.zshrc.bak`. Custom settings and the backup
+   must survive, without repeated lines.
+5. `final` runs it again. Nothing may change.
 
 After each run, a fresh interactive login Zsh checks the Brewfile, Rust,
 Neovim nightly, config links, shell loaders, Node.js tools and SDKMAN defaults.
@@ -257,6 +272,7 @@ dotfiles/
 ├── tests/                  # Offline tests and guest environment checks
 └── scripts/
     ├── test-bootstrap.sh   # Run the working tree in a disposable Tart clone
+    ├── test-proxy.py       # Optional proxy access for that clone
     ├── neovim.py           # Nightly install, checks, upgrade and rollback
     ├── neovim-plugins.lua  # Headless lazy.nvim operations and startup checks
     ├── install-node-tools.sh # Installs global TypeScript/Neovim tooling via npm

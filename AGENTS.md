@@ -40,10 +40,12 @@ dotfiles/
 │   ├── neovim.py           # Install, check, update and roll back Neovim
 │   ├── neovim-plugins.lua  # Headless lazy.nvim operations
 │   ├── macos-defaults.sh   # macOS `defaults write` tweaks
-│   └── test-bootstrap.sh   # Real install in a disposable Tart VM
+│   ├── test-bootstrap.sh   # Real install in a disposable Tart VM
+│   └── test-proxy.py       # Lets that VM use a proxy of this Mac (optional)
 ├── tests/
 │   ├── test_bootstrap.py   # Offline bootstrap tests (sandbox, mock commands)
 │   ├── test_neovim.py      # Offline tests for scripts/neovim.py
+│   ├── test_proxy.py       # Offline tests for scripts/test-proxy.py
 │   └── verify-bootstrap.zsh # Environment checks run inside the VM
 ├── .claude/skills/verify/  # Which checks to run before a commit or push
 ├── .githooks/

@@ -39,6 +39,7 @@ Run from the repo root. The tests use a temporary `HOME` and mock commands.
    | --- | --- |
    | `bootstrap.sh`, `scripts/*.sh`, `config/.zshrc`, `config/.gitconfig`, `tests/test_bootstrap.py` | `/usr/bin/python3 -B tests/test_bootstrap.py` |
    | `scripts/neovim.py`, `tests/test_neovim.py` | `/usr/bin/python3 -B tests/test_neovim.py` |
+   | `scripts/test-proxy.py`, `tests/test_proxy.py` | `/usr/bin/python3 -B tests/test_proxy.py` |
 
    Run one test with `/usr/bin/python3 -B tests/test_bootstrap.py Bootstrap.<test_name>`.
    The bootstrap tests need Homebrew Bash. The suite normally takes under a
@@ -54,9 +55,9 @@ Run from the repo root. The tests use a temporary `HOME` and mock commands.
 ## Full tier: a real install in a VM
 
 `bash scripts/test-bootstrap.sh` clones the `macos-base` Tart VM and copies in
-the working tree, including uncommitted files. It runs the real bootstrap three
-times (first install, repeat, and with `~/.zshrc` deleted) and checks a new
-login shell after each run.
+the working tree, including uncommitted files. It runs the real bootstrap five
+times (first install, repeat, with `~/.zshrc` deleted, with custom and partial
+config, and a final repeat) and checks a new login shell after each run.
 
 Recommend it when a change affects what gets installed or how: `Brewfile`,
 installer URLs or versions, step order, loaders, or a script the quick tier
@@ -65,7 +66,8 @@ downloads a lot, needs tens of GB of disk, and each run may take up to an hour.
 
 1. Run `tart list` first. If a `dotfiles-test-*` VM is running, another test is
    in progress: do not start a second one, and do not stop it.
-2. Run the script in the background.
+2. Run the script in the background. If GitHub answers with HTTP 503, set
+   `DOTFILES_TEST_PROXY=http://127.0.0.1:<port>` to use a proxy of this Mac.
 3. Read `result.log` in the printed `Logs:` directory, then `bootstrap-*.log`
    and `verify-*.log` for the stage that failed.
 4. A failed run keeps its VM for inspection. Report its name. Never delete a VM
