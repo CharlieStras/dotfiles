@@ -38,6 +38,11 @@ config/.gitconfig.local
 config/.config/tmux/tmux.local.conf
 config/.config/tmux/plugins/
 
+# ── Claude Code ───────────────────────────────────────────────────────────────
+# Machine-local settings and temporary worktrees; skills are tracked
+.claude/settings.local.json
+.claude/worktrees/
+
 # ── Misc ──────────────────────────────────────────────────────────────────────
 .cache/
 tmp/
