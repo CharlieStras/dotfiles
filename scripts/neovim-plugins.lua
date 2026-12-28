@@ -2,30 +2,25 @@
 -- Neovim's exit code, so make them visible to the installer.
 local function run()
   local action = vim.env.NVIM_MAINTENANCE
-  local checker = require("lazy.manage.checker")
+  local checks = dofile(vim.fs.joinpath(vim.fs.dirname(vim.env.NVIM_MAINTENANCE_SCRIPT), "neovim-checks.lua"))
   assert(vim.v.errmsg == "", vim.v.errmsg)
-  assert(not checker.has_errors(), "Plugin installation failed")
+  local failed = checks.failed_plugins()
+  assert(#failed == 0, "Plugin installation failed: " .. table.concat(failed, ", "))
   if action == "verify" and vim.env.NVIM_UPDATE_PARSERS == "1" then
     assert(require("nvim-treesitter").update():wait(180000), "Tree-sitter parser update failed")
   end
-  -- blink.cmp's optional build hook can return successfully after a failed
-  -- cargo invocation. Preserve an existing native matcher across upgrades.
+  -- Preserve an existing native matcher across upgrades.
   if action == "verify" and vim.env.NVIM_REQUIRE_BLINK == "1" then
-    assert(require("blink.cmp").library_available(), "blink.cmp native build failed")
-    require("blink.cmp.fuzzy.rust")
+    checks.load_blink()
   end
   if action == "update" or action == "check" then
     require("lazy")[action]({ wait = true, show = false, concurrency = 4 })
-    if checker.has_errors() then
-      local failed = {}
-      for _, plugin in ipairs(require("lazy").plugins()) do
-        if require("lazy.core.plugin").has_errors(plugin) then
-          table.insert(failed, plugin.name)
-        end
-      end
+    failed = checks.failed_plugins()
+    if #failed > 0 then
       error("Plugin tasks failed: " .. table.concat(failed, ", ") .. ". See :Lazy for details.")
     end
     if action == "check" then
+      local checker = require("lazy.manage.checker")
       checker.fast_check({ report = false })
       local names = vim.deepcopy(checker.updated)
       table.sort(names)

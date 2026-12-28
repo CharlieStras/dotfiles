@@ -8,16 +8,7 @@ return {
       require("nvim-treesitter").setup({
         install_dir = vim.fn.stdpath("data") .. "/site",
       })
-      local languages = {
-        "lua",
-        "java",
-        "scala",
-        "javascript",
-        "typescript",
-        "tsx",
-        "markdown",
-        "markdown_inline",
-      }
+      local languages = require("config.parsers")
       if not vim.env.NVIM_MAINTENANCE then
         require("nvim-treesitter").install(languages)
       elseif vim.env.NVIM_MAINTENANCE == "verify" then

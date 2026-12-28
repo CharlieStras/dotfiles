@@ -39,13 +39,17 @@ dotfiles/
 │   ├── install-sdkman.sh   # SDKMAN, Java, Maven and sbt (Bash 4+)
 │   ├── neovim.py           # Install, check, update and roll back Neovim
 │   ├── neovim-plugins.lua  # Headless lazy.nvim operations
+│   ├── neovim-checks.lua   # Plugin checks shared by nvim-update and the Neovim test
 │   ├── macos-defaults.sh   # macOS `defaults write` tweaks
 │   ├── test-bootstrap.sh   # Real install in a disposable Tart VM
+│   ├── test-neovim.py      # First start of Neovim, in temp dirs or in that VM
 │   └── test-proxy.py       # Lets that VM use a proxy of this Mac (optional)
 ├── tests/
 │   ├── test_bootstrap.py   # Offline bootstrap tests (sandbox, mock commands)
 │   ├── test_neovim.py      # Offline tests for scripts/neovim.py
 │   ├── test_proxy.py       # Offline tests for scripts/test-proxy.py
+│   ├── test_verify_neovim.py # Offline tests for scripts/test-neovim.py
+│   ├── verify-neovim.lua   # Runs inside Neovim for test-neovim.py
 │   └── verify-bootstrap.zsh # Environment checks run inside the VM
 ├── .claude/skills/verify/  # Which checks to run before a commit or push
 ├── .githooks/

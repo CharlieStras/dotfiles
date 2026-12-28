@@ -113,9 +113,30 @@ def prepare_app(stage, sha, work):
     subprocess.run([stage / EXE, "--clean", "--headless", "+qa"], check=True, timeout=30)
 
 
+def editor_env():
+    """Return the environment of an interactive Neovim. Also used by test-neovim.py."""
+    env = dict(os.environ)
+    # Apple's /usr/bin/python3 launcher exports this default SDKROOT even
+    # when the calling shell left it unset. Match an interactive Neovim.
+    if env.get("SDKROOT") == "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk":
+        env.pop("SDKROOT")
+    for key in ("VIM", "VIMRUNTIME", "NVIM_APPNAME", "VIMINIT", "EXINIT"):
+        env.pop(key, None)
+    return env
+
+
+def head(repo):
+    return subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+
+
+def blink_library(plugin, commit):
+    """Return where blink.cmp keeps the native matcher built for this commit."""
+    return plugin / "lib" / f"libblink_cmp_fuzzy.dylib.{commit[:7]}"
+
+
 def plugins(app, action, work, update_parsers=False):
     # Isolate the lockfile, plugins, parsers and caches until the candidate boots.
-    env = dict(os.environ, XDG_CONFIG_HOME=str(work / "config"), XDG_CACHE_HOME=str(work / "cache"),
+    env = dict(editor_env(), XDG_CONFIG_HOME=str(work / "config"), XDG_CACHE_HOME=str(work / "cache"),
                XDG_STATE_HOME=str(work / "state"), NVIM_MAINTENANCE=action,
                NVIM_MAINTENANCE_SCRIPT=str(SCRIPT.with_name("neovim-plugins.lua")),
                GIT_TERMINAL_PROMPT="0")
@@ -123,17 +144,9 @@ def plugins(app, action, work, update_parsers=False):
         env["XDG_DATA_HOME"] = str(app / "data")
     if update_parsers:
         env["NVIM_UPDATE_PARSERS"] = "1"
-    # Apple's /usr/bin/python3 launcher exports this default SDKROOT even
-    # when the calling shell left it unset. Match an interactive Neovim.
-    if env.get("SDKROOT") == "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk":
-        env.pop("SDKROOT")
     blink = DATA / "lazy/blink.cmp"
-    if action == "verify" and (blink / ".git").is_dir():
-        commit = subprocess.check_output(["git", "-C", blink, "rev-parse", "HEAD"], text=True)[:7]
-        if (blink / "lib" / f"libblink_cmp_fuzzy.dylib.{commit}").exists():
-            env["NVIM_REQUIRE_BLINK"] = "1"
-    for key in ("VIM", "VIMRUNTIME", "NVIM_APPNAME", "VIMINIT", "EXINIT"):
-        env.pop(key, None)
+    if action == "verify" and (blink / ".git").is_dir() and blink_library(blink, head(blink)).exists():
+        env["NVIM_REQUIRE_BLINK"] = "1"
     subprocess.run([app / EXE, "--headless", "-i", "NONE", "-c",
                     "lua dofile(vim.env.NVIM_MAINTENANCE_SCRIPT)"], cwd=work, env=env,
                    check=True, timeout=900, stdin=subprocess.DEVNULL)

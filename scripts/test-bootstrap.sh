@@ -96,7 +96,7 @@ copy_snapshot() {
   snapshot | tart exec -i "$name" /usr/bin/tar -xf - -C /Users/tester/dotfiles
 }
 
-# Settings for the bootstrap in the guest
+# Settings for the bootstrap and Neovim in the guest
 guest_env=(NONINTERACTIVE=1 HOMEBREW_NO_SUDO=1 HOMEBREW_NO_ANALYTICS=1)
 
 # Make the proxy reachable from this guest only, until the test ends.
@@ -167,6 +167,24 @@ run_stage() {
   fi
 }
 
+# Run scripts/test-neovim.py in the login shell of a user, with the proxy settings.
+# Its own limits add up to one hour, so that it can report what took too long.
+run_neovim() {
+  local stage=$1 rc=0
+  shift
+  echo "=== Neovim after the $stage run"
+  run_guest 3900 /usr/bin/env "${guest_env[@]}" /bin/zsh -lic '
+    exec /usr/bin/python3 -B "$HOME/dotfiles/scripts/test-neovim.py" "$@"
+  ' test-neovim "$@" 2>&1 | tee "$logs/neovim-$stage.log" || rc=$?
+  mkdir -p "$logs/neovim"
+  run_guest 60 /usr/bin/tar -cf - --exclude ./work -C /Users/tester/.cache/dotfiles-neovim-test . |
+    tar -xf - -C "$logs/neovim" || echo "Could not copy the Neovim logs from the guest" >&2
+  echo "$stage: Neovim exit=$rc" | tee -a "$logs/result.log"
+  if (( rc != 0 )); then
+    fail "Neovim after the $stage run. See $logs/neovim-$stage.log and $logs/neovim/"
+  fi
+}
+
 # Parse the full run before booting so edits during a long install cannot alter it.
 main() {
   tart clone "$base" "$name"
@@ -193,10 +211,13 @@ main() {
   fi
 
   run_stage first
+  # The only run that downloads plugins. Later ones confirm that nothing changed.
+  run_neovim first --in-place
   # A user's own line must survive the next run.
   run_guest 30 /bin/bash -c 'printf "\nexport DOTFILES_TEST_CUSTOM=1\n" >> "$HOME/.zshrc"'
   guest_state > "$logs/state-before.log"
   run_stage repeat
+  run_neovim repeat --recheck repeat
   guest_state > "$logs/state-after.log"
   diff -u "$logs/state-before.log" "$logs/state-after.log" ||
     fail "the second run changed local config or the installed toolchain"
@@ -204,6 +225,7 @@ main() {
   # Keep the components but lose the loaders.
   run_guest 30 /bin/rm /Users/tester/.zshrc
   run_stage restored
+  run_neovim restored --recheck restored
   guest_state > "$logs/state-restored.log"
   diff -u <(grep -v '/.zshrc$' "$logs/state-before.log") <(grep -v '/.zshrc$' "$logs/state-restored.log") ||
     fail "restoring ~/.zshrc changed other config or the installed toolchain"
@@ -220,6 +242,7 @@ main() {
     echo "old backup" > .zshrc.bak
   '
   run_stage partial
+  run_neovim partial --recheck partial
   run_guest 60 /bin/zsh -lic '
     set -e
     cat ~/.zshrc
@@ -230,6 +253,7 @@ main() {
   ' > "$logs/partial-config.log" 2>&1 || fail "the partial run lost or repeated local config"
   guest_state > "$logs/state-partial.log"
   run_stage final
+  run_neovim final --recheck final
   guest_state > "$logs/state-final.log"
   diff -u "$logs/state-partial.log" "$logs/state-final.log" ||
     fail "the last run changed local config or the installed toolchain"

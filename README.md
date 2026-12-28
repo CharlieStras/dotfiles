@@ -188,6 +188,55 @@ worked before an upgrade, the candidate must load it before activation.
 Run the offline snapshot tests on macOS with
 `/usr/bin/python3 -B tests/test_neovim.py`.
 
+## Test the first start of Neovim
+
+```bash
+/usr/bin/python3 -B scripts/test-neovim.py
+```
+
+This starts the installed Neovim without any plugins and waits until everything
+is installed. It takes one to four minutes. Home, config, plugins, state and
+caches are in a temporary directory, so your own Neovim data does not change.
+It needs a network connection and the tools that `bootstrap.sh` installs.
+
+| Start | Checks |
+| --- | --- |
+| First, headless | Startup errors, every plugin present and at its commit in `lazy-lock.json`, lockfile unchanged |
+| With test files, headless | Native modules of blink.cmp and Telescope, each Tree-sitter parser and its queries, each enabled language server, each formatter, format on save |
+| Second, headless | No download, build or parser install, and unchanged files |
+| In a terminal | The automatic update checks run and change nothing |
+
+The lists of plugins, parsers, language servers and formatters come from the
+running configuration. A new one without a test sample fails the test: add the
+sample to `tests/verify-neovim.lua`. The exit status of Neovim is not enough,
+because it is 0 after a failed download, build or plugin setup.
+
+ESLint needs its library in the project, so the test installs a fixed version in
+its temporary project. `jdtls` is only checked as a command, because Neovim has
+no configuration for it. Completion menus, key mappings and colours are not tested.
+
+The exit status is 0 if everything passed, 1 if a check failed and 2 if the test
+itself failed. Each failure has a kind:
+
+| Kind | Look at |
+| --- | --- |
+| `network` | Your connection or proxy, then run the test again |
+| `revision` | The expected and installed commits in the report |
+| `build` | `install.log`, and `state-blink.cmp.log` for blink.cmp |
+| `parser` | `install.log`. Compiling needs `tree-sitter` and the Command Line Tools |
+| `lsp` | `state-lsp.log` |
+| `formatter`, `config` | The message in the report, `features.log` |
+| `timeout` | The report names the step that was still running |
+| `state` | The files that a later start or bootstrap run changed |
+| `test` | `scripts/test-neovim.py` or `tests/verify-neovim.lua`, not Neovim |
+
+After a failure the script keeps the temporary directory and prints its path.
+`--logs DIR` keeps the logs of every run in `DIR`.
+
+The offline tests of this script cover missing plugins, wrong revisions, missing
+native modules, timeouts and similar cases:
+`/usr/bin/python3 -B tests/test_verify_neovim.py`.
+
 ## Offline bootstrap tests
 
 ```bash
@@ -230,12 +279,14 @@ The test boots a disposable headless clone. It copies the working versions of
 non-ignored files. The host checkout and home directory are never mounted.
 It runs `/bin/bash bootstrap.sh` with `NONINTERACTIVE=1` and `HOMEBREW_NO_SUDO=1`.
 The non-interactive run skips App Store sign-in and optional macOS preferences.
-It exercises the local checkout path, so the initial Git clone, CLT installer
-and first interactive Neovim plugin download are outside this test.
+It exercises the local checkout path, so the initial Git clone and CLT installer
+are outside this test.
 
 The test runs the bootstrap five times in the same clone:
 
-1. `first` installs everything on the clean system.
+1. `first` installs everything on the clean system. Then Neovim starts for the
+   first time and runs [the Neovim test](#test-the-first-start-of-neovim) with the
+   real home directory and config links.
 2. `repeat` runs it again. Local config, backups and active tool versions must
    stay the same, including a custom line added to `~/.zshrc`.
 3. `restored` runs it after deleting the guest's `~/.zshrc`. The loaders must
@@ -247,11 +298,17 @@ The test runs the bootstrap five times in the same clone:
 
 After each run, a fresh interactive login Zsh checks the Brewfile, Rust,
 Neovim nightly, config links, shell loaders, Node.js tools and SDKMAN defaults.
+After the later runs, Neovim starts once more. Its plugins, parsers, native modules,
+lockfile and snapshot links must be the same files as after `first`. Nothing is
+downloaded or built again. The last report includes all stages.
+
 A failed run, check or comparison returns a nonzero status. Each bootstrap run
-has a one-hour limit and each verification has a five-minute limit. The script
+has a one-hour limit and each verification has a five-minute limit. The Neovim
+test has its own limits for each start, 65 minutes in total. The script
 prints the clone name and temporary host log directory (`tart.log`,
-`result.log`, and `bootstrap-*.log`, `verify-*.log`, `state-*.log`). It deletes the clone
-on success and stops it for inspection on failure. Use `tart run <name>` to
+`result.log`, and `bootstrap-*.log`, `verify-*.log`, `neovim-*.log`, `state-*.log`).
+Its `neovim/` directory has the detailed Neovim logs from the clone, also after a
+failure. The script deletes the clone on success and stops it for inspection on failure. Use `tart run <name>` to
 inspect a retained clone and `tart delete <name>` when finished with it.
 
 ## Repository Layout
@@ -267,6 +324,8 @@ dotfiles/
     ├── test-proxy.py       # Optional proxy access for that clone
     ├── neovim.py           # Nightly install, checks, upgrade and rollback
     ├── neovim-plugins.lua  # Headless lazy.nvim operations and startup checks
+    ├── neovim-checks.lua   # Plugin checks shared by updates and the Neovim test
+    ├── test-neovim.py      # Test the first start of Neovim in temporary directories
     ├── install-node-tools.sh # Installs global TypeScript/Neovim tooling via npm
     ├── install-helpers.sh  # Installer downloads and ~/.zshrc loader repair
     ├── install-sdkman.sh   # Sets up SDKMAN, Java, Maven and sbt with Bash 4+
