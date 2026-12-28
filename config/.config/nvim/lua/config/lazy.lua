@@ -31,6 +31,36 @@ vim.opt.rtp:prepend(lazypath)
 vim.g.mapleader = " "
 vim.g.maplocalleader = "\\"
 
+-- lazy.nvim removes plugins that failed to download from lazy-lock.json. It then
+-- tries again, even within the same start, and would install and lock their latest
+-- version. If only the checkout of the locked commit fails, it locks the latest one.
+-- Put the lockfile back before each try, and at the end after either failure.
+local lockfile = vim.fn.stdpath("config") .. "/lazy-lock.json"
+if vim.fn.filereadable(lockfile) == 1 then
+  local locked = vim.fn.readblob(lockfile)
+  local ok, commits = pcall(vim.json.decode, locked)
+  commits = ok and commits or {}
+  vim.api.nvim_create_autocmd("User", {
+    group = vim.api.nvim_create_augroup("keep_lockfile", {}),
+    pattern = { "LazyInstallPre", "LazyDone" },
+    callback = function(event)
+      local done = event.match == "LazyDone"
+      local lock = require("lazy.manage.lock")
+      local failed = vim.iter(require("lazy").plugins()):any(function(plugin)
+        local old, new = commits[plugin.name], lock.lock[plugin.name]
+        return not plugin._.installed or (plugin._.cloned and old and new and old.commit ~= new.commit)
+      end)
+      if failed and vim.fn.readblob(lockfile) ~= locked then
+        vim.fn.writefile(locked, lockfile)
+        lock._loaded = false -- read the file again
+      end
+      if done then
+        vim.api.nvim_del_augroup_by_name("keep_lockfile")
+      end
+    end,
+  })
+end
+
 -- Setup lazy.nvim
 require("lazy").setup({
   spec = {

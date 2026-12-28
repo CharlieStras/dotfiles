@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -125,6 +126,79 @@ class Snapshots(unittest.TestCase):
             fetch.assert_called_once()
         m.activate(m.PREVIOUS.resolve())
         self.assertEqual(subprocess.check_output([m.BIN / "nvim"], text=True).strip(), "source")
+
+
+# Acts like lazy.nvim's installation at startup: failed plugins leave the lockfile,
+# and the next round installs plugins without an entry at their latest commit.
+FAKE_LAZY = """
+local M, plugins = {}, {}
+local lock = { lock = {}, _loaded = false }
+package.loaded["lazy.manage.lock"] = lock
+local file = vim.fn.stdpath("config") .. "/lazy-lock.json"
+function M.plugins()
+  return plugins
+end
+function M.setup()
+  for _, name in ipairs({ "good", "flaky", "new" }) do
+    table.insert(plugins, { name = name, _ = { installed = false } })
+  end
+  for round = 1, tonumber(vim.env.ROUNDS) do
+    vim.api.nvim_exec_autocmds("User", { pattern = "LazyInstallPre" })
+    if not lock._loaded then
+      lock.lock, lock._loaded = vim.json.decode(table.concat(vim.fn.readfile(file))), true
+    end
+    for _, plugin in ipairs(plugins) do
+      if not plugin._.installed and (plugin.name ~= "flaky" or round > tonumber(vim.env.FAILURES)) then
+        plugin._.installed, plugin._.cloned = true, true
+        local commit = lock.lock[plugin.name] and lock.lock[plugin.name].commit or "latest"
+        lock.lock[plugin.name] = { commit = plugin.name == vim.env.BAD_CHECKOUT and "latest" or commit }
+      elseif not plugin._.installed then
+        lock.lock[plugin.name] = nil
+      end
+    end
+    vim.fn.writefile({ vim.json.encode(lock.lock) }, file)
+  end
+  vim.api.nvim_exec_autocmds("User", { pattern = "LazyDone" })
+end
+return M
+"""
+NVIM = shutil.which("nvim") or str(Path.home() / ".local/bin/nvim")
+
+
+@unittest.skipUnless(os.access(NVIM, os.X_OK), "needs Neovim")
+class FirstInstall(unittest.TestCase):
+    def install(self, rounds, failures, bad_checkout=""):
+        """Return the lockfile after a start with config/lazy.lua and the fake lazy.nvim."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            config, plugin = tmp / "config/nvim", tmp / "data/nvim/lazy/lazy.nvim/lua/lazy"
+            config.mkdir(parents=True)
+            plugin.mkdir(parents=True)
+            (plugin / "init.lua").write_text(FAKE_LAZY)
+            (config / "lazy-lock.json").write_text('{"good": {"commit": "locked"}, "flaky": {"commit": "locked"}}')
+            source = Path(__file__).resolve().parents[1] / "config/.config/nvim/lua/config/lazy.lua"
+            env = dict(os.environ, HOME=str(tmp), ROUNDS=str(rounds), FAILURES=str(failures),
+                       BAD_CHECKOUT=bad_checkout,
+                       **{f"XDG_{name.upper()}_HOME": str(tmp / name) for name in ("config", "data", "state", "cache")})
+            for key in ("VIMINIT", "NVIM_APPNAME", "NVIM_MAINTENANCE"):
+                env.pop(key, None)
+            result = subprocess.run([NVIM, "--headless", "-u", source, "+qa"], env=env, cwd=tmp, text=True, timeout=30,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.assertEqual((result.returncode, result.stdout), (0, ""))
+            lock = json.loads((config / "lazy-lock.json").read_text())
+            return {name: entry["commit"] for name, entry in lock.items()}
+
+    def test_new_plugins_are_locked(self):
+        self.assertEqual(self.install(1, 0), {"good": "locked", "flaky": "locked", "new": "latest"})
+
+    def test_retry_after_a_failed_download_keeps_the_locked_commit(self):
+        self.assertEqual(self.install(2, 1)["flaky"], "locked")
+
+    def test_failed_download_stays_in_the_lockfile(self):
+        self.assertEqual(self.install(1, 1), {"good": "locked", "flaky": "locked"})
+
+    def test_failed_checkout_keeps_the_locked_commit(self):
+        self.assertEqual(self.install(1, 0, "good"), {"good": "locked", "flaky": "locked"})
 
 
 if __name__ == "__main__":

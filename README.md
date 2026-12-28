@@ -169,6 +169,11 @@ git add config/.config/nvim/lazy-lock.json
 git commit -m "chore(config/nvim): update plugin revisions"
 ```
 
+If a plugin download fails, lazy.nvim removes that plugin from the lockfile and
+later installs its latest version. `lua/config/lazy.lua` puts the lockfile back
+during startup, so a retry installs the locked version. If only the checkout of
+the locked commit failed, the plugin is already there: run `:Lazy restore`.
+
 On another Mac, pull the changes and run `:Lazy restore` to match the
 committed plugin versions. The lockfile covers plugins only. Direct
 `:Lazy update` changes the current snapshot in place, so use `nvim-update`
