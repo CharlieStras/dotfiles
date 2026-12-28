@@ -15,6 +15,7 @@ brew "stylua"
 brew "rustup" # cargo for blink.cmp's fuzzy matcher
 
 # Cask apps
+cask "ghostty"
 cask "google-chrome"
 cask "raycast"
 cask "contexts"

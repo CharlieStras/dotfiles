@@ -14,6 +14,7 @@ FILES=(
 
 # Directories to symlink (paths are relative to config/)
 DIRS=(
+  ".config/ghostty"
   ".config/nvim"
   ".config/tmux"
 )

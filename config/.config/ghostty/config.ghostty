@@ -1,0 +1,11 @@
+# ~/.config/ghostty/config.ghostty (linked from dotfiles/config/.config/ghostty)
+# Settings for this Mac only belong in
+# ~/Library/Application Support/com.mitchellh.ghostty/config.ghostty, which
+# Ghostty loads after this file.
+
+# Installed by the Brewfile. Ghostty uses its built-in JetBrains Mono without it.
+font-family = JetBrainsMono Nerd Font
+font-size = 18
+
+# Same colours as tokyonight.nvim, whose default style is "moon"
+theme = TokyoNight Moon

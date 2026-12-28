@@ -317,7 +317,7 @@ inspect a retained clone and `tart delete <name>` when finished with it.
 dotfiles/
 ├── bootstrap.sh            # Entry point — run this first
 ├── Brewfile                # Homebrew packages, casks, and Mac App Store apps
-├── config/                 # Files linked into $HOME (.zshrc, .gitconfig, .config/nvim, .config/tmux, .config/git/ignore)
+├── config/                 # Files linked into $HOME (.zshrc, .gitconfig, .config/ghostty, .config/nvim, .config/tmux, .config/git/ignore)
 ├── tests/                  # Offline tests and guest environment checks
 └── scripts/
     ├── test-bootstrap.sh   # Run the working tree in a disposable Tart clone
@@ -411,6 +411,14 @@ wrote yourself alone.
 
 An existing `~/.zshrc` that loads Oh My Zsh itself keeps working, but loads it
 twice. Remove its own Oh My Zsh lines to start faster.
+
+### Ghostty
+
+`config/.config/ghostty/config.ghostty` sets the font and a theme that matches
+Neovim. Press `cmd+shift+,` in Ghostty to reload it. Put settings for one Mac in
+`~/Library/Application Support/com.mitchellh.ghostty/config.ghostty`, which
+Ghostty loads later. Check the result with `ghostty +validate-config`. It does not
+report a missing font.
 
 ### Tweak macOS defaults
 

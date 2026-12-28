@@ -28,13 +28,24 @@ for tool in nvim-check nvim-update nvim-rollback; do
   check "$tool" test -x "$HOME/.local/bin/$tool"
 done
 check "Neovim lockfile" cmp config/.config/nvim/lazy-lock.json "$HOME/.local/opt/neovim/current/lazy-lock.json"
-for item in .config/git/ignore .config/nvim .config/tmux; do
+for item in .config/git/ignore .config/ghostty .config/nvim .config/tmux; do
   check "$item" test "$(readlink "$HOME/$item")" = "$PWD/config/$item"
 done
 for item in .zshrc .gitconfig; do
   check "local $item" test ! -L "$HOME/$item"
   check "$item includes repo config" grep -Fq "$PWD/config/$item" "$HOME/$item"
 done
+# Look up the names without starting Ghostty: macOS asks before a downloaded app runs
+# for the first time, and nobody can answer here. Read the font's name from its file,
+# because macOS does not list a newly installed font at once on a new account.
+ghostty_setting() { sed -n "s/^$1 = //p" "$HOME/.config/ghostty/config.ghostty"; }
+check "Ghostty theme" test -f "/Applications/Ghostty.app/Contents/Resources/ghostty/themes/$(ghostty_setting theme)"
+check "Ghostty font" test "$(ghostty_setting font-family)" = "$(osascript -l JavaScript -e '
+  ObjC.import("AppKit")
+  ObjC.import("CoreText")
+  const file = $.NSHomeDirectory().js + "/Library/Fonts/JetBrainsMonoNerdFont-Regular.ttf"
+  const fonts = $.CTFontManagerCreateFontDescriptorsFromURL($.NSURL.fileURLWithPath(file))
+  ObjC.castRefToObject(fonts).objectAtIndex(0).objectForKey($.NSFontFamilyAttribute).js')"
 for loader in nvm.sh sdkman-init.sh; do
   check "one $loader loader" test "$(grep -c "^[^#]*/$loader" "$HOME/.zshrc")" = 1
 done

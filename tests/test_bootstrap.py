@@ -856,6 +856,7 @@ export SDKMAN_DIR="$HOME/.sdkman"
     def test_existing_links_and_directories(self):
         config = self.home / ".config"
         nvim, tmux, git = config / "nvim", config / "tmux", config / "git/ignore"
+        ghostty = config / "ghostty"
         managed = self.home / "managed"
         (nvim / "lua").mkdir(parents=True)
         (config / "nvim.bak").mkdir()
@@ -863,6 +864,8 @@ export SDKMAN_DIR="$HOME/.sdkman"
         (managed / "zshrc").write_text("alias mine=true\n")
         git.parent.mkdir()
         git.write_text("mine")
+        ghostty.mkdir()
+        (ghostty / "config.ghostty").write_text("font-size = 20")
         os.symlink(managed, tmux)
         os.symlink("gone", config / "tmux.bak")  # a broken link is still a backup
         os.symlink("managed/zshrc", self.zshrc)
@@ -879,7 +882,8 @@ export SDKMAN_DIR="$HOME/.sdkman"
         self.assertEqual(once[".config/tmux.bak"], "gone")
         self.assertEqual(once[".config/tmux.bak.1"], str(managed))
         self.assertEqual((git.with_name("ignore.bak")).read_text(), "mine")
-        for path in (nvim, tmux, git):
+        self.assertEqual((config / "ghostty.bak/config.ghostty").read_text(), "font-size = 20")
+        for path in (nvim, tmux, git, ghostty):
             self.assertTrue(path.samefile(self.repo / "config" / path.relative_to(self.home)))
         # A linked file keeps working as a local copy; the original is untouched.
         self.assertEqual(once[".zshrc.bak"], "managed/zshrc")

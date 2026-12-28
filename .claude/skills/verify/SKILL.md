@@ -51,7 +51,7 @@ Run from the repo root. The tests use a temporary `HOME` and mock commands.
    change. The mocks replace `brew`, `curl`, `neovim.py`,
    `install-node-tools.sh` and `macos-defaults.sh`, so the quick tier says
    nothing about whether the real versions work. It also does not load the
-   tmux or global gitignore config; report those as not covered.
+   tmux, Ghostty or global gitignore config; report those as not covered.
 
 ## Neovim tier: a real first start in temporary directories
 
