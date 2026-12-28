@@ -1,7 +1,8 @@
 # ~/.config/ghostty/config.ghostty (linked from dotfiles/config/.config/ghostty)
 # Settings for this Mac only belong in
 # ~/Library/Application Support/com.mitchellh.ghostty/config.ghostty, which
-# Ghostty loads after this file.
+# Ghostty loads after this file. To replace the font there, reset it first with
+# font-family = "", or the new font is only a fallback.
 
 # Installed by the Brewfile. Ghostty uses its built-in JetBrains Mono without it.
 font-family = JetBrainsMono Nerd Font

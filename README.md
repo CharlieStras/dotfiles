@@ -417,8 +417,9 @@ twice. Remove its own Oh My Zsh lines to start faster.
 `config/.config/ghostty/config.ghostty` sets the font and a theme that matches
 Neovim. Press `cmd+shift+,` in Ghostty to reload it. Put settings for one Mac in
 `~/Library/Application Support/com.mitchellh.ghostty/config.ghostty`, which
-Ghostty loads later. Check the result with `ghostty +validate-config`. It does not
-report a missing font.
+Ghostty loads later. To replace the font there, put `font-family = ""` before your
+own `font-family` line; otherwise Ghostty only adds yours as a fallback. Check the
+result with `ghostty +validate-config`. It does not report a missing font.
 
 ### Tweak macOS defaults
 
